@@ -61,6 +61,14 @@ def read_field(path: Path) -> tuple[np.ndarray, float, np.ndarray]:
     return grid[:3], float(grid[3]), np.where(raw == -32768, np.float32(np.nan), raw * scale[:, None, None, None])
 
 
+def read_wall(path: Path) -> tuple[np.ndarray, float, np.ndarray, np.ndarray]:
+    """First cell's corner and the cell size in m, the cells that hold wall as [i, j, k], and the heat flux into it in W/m2."""
+    data = Path(path).read_bytes()
+    grid, n = np.frombuffer(data, "<f4", 4, 28).astype(float), int(np.frombuffer(data, "<i4", 1, 44)[0])
+    # The wall area of each cell comes first.
+    return grid[:3], float(grid[3]), np.frombuffer(data, "<i2", 3 * n, 48 + 8 * n).reshape(3, n), np.frombuffer(data, "<f4", n, 48 + 4 * n)
+
+
 def read_inputs(path: Path) -> dict[str, list[str]]:
     pairs = (line.split("#")[0].split("=", 1) for line in path.read_text().splitlines())
     return {p[0].strip(): p[1].split() for p in pairs if len(p) == 2}

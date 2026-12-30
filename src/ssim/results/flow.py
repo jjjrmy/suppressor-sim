@@ -5,9 +5,9 @@ import gzip
 
 import numpy as np
 import trimesh
-from scipy.ndimage import binary_dilation, binary_fill_holes, distance_transform_edt
+from scipy.ndimage import binary_dilation, binary_fill_holes, distance_transform_edt, maximum_filter
 
-from ssim.results.run import Run, read_csv, read_field, read_slice
+from ssim.results.run import Run, read_csv, read_field, read_slice, read_wall
 
 VOLUME_END_MS = 5.0
 # The app refuses more.
@@ -39,6 +39,27 @@ BARREL_FROM_MM = -48
 
 def packed(data: bytes) -> str:
     return base64.b64encode(gzip.compress(data, 9, mtime=0)).decode()
+
+
+def round_up(top: float) -> float:
+    return max(float(f"{top * 1.001:.5g}"), 1e-3)
+
+
+def coded(values: np.ndarray, scale: str, high: float | None) -> dict:
+    """uint8: 0 is solid, 1 to 255 run from 0 to high."""
+    if high is None:
+        high = round_up(np.nanmax(values))
+    kept = np.clip(np.nan_to_num(values), 0, high)
+    at = np.log1p(kept) / np.log1p(high) if scale == "log" else kept / high
+    code = np.where(np.isnan(values), 0, 1 + np.round(at * 254)).astype(np.uint8)
+    return {"lo": 0, "hi": high, "scale": scale, "d": packed(code.tobytes())}
+
+
+def coded_frames(frames: list, scale: str, high: float | None) -> dict:
+    """`coded` with one array per frame, all on one scale."""
+    if high is None:
+        high = round_up(max((float(np.nanmax(f)) for f in frames if not np.isnan(f).all()), default=0.0))
+    return coded(frames[0][:0], scale, high) | {"d": [coded(f, scale, high)["d"] for f in frames]}
 
 
 def triangles(path, shift_mm: float = 0.0) -> np.ndarray:
@@ -108,16 +129,16 @@ def solid_grid(tris: np.ndarray, low: np.ndarray, high: np.ndarray, cell: float)
     return np.cumsum(turns[:, :, :-1], 2) > 0
 
 
-def _bore_line(boxes: list, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Speed along the bore and pressure just off its axis, from the finest box of a mid-plane slice at each z."""
-    speed, pressure, finest = np.full(len(z), np.nan), np.full(len(z), np.nan), np.full(len(z), np.inf)
+def _bore_line(boxes: list, z: np.ndarray, names: tuple = ("w", "p")) -> np.ndarray:
+    """Values just off the bore's axis, speed along it and pressure unless told otherwise, from the finest box of a mid-plane slice at each z."""
+    found, finest = np.full((len(names), len(z)), np.nan), np.full(len(z), np.inf)
     for b in boxes:
         k, i = np.floor((z - b["z0"]) / b["dx"]).astype(int), int(np.floor((0.0005 - b["x0"]) / b["dx"]))
         if not 0 <= i < b["V"].shape[1]:
             continue
         at = np.flatnonzero((k >= 0) & (k < b["V"].shape[0]) & (b["dx"] < finest))
-        speed[at], pressure[at], finest[at] = b["w"][k[at], i], b["p"][k[at], i], b["dx"]
-    return speed, pressure
+        found[:, at], finest[at] = [b[name][k[at], i] for name in names], b["dx"]
+    return found
 
 
 def flow_reader(run: Run, fields: list):
@@ -205,18 +226,100 @@ def coded_speed(frame: np.ndarray, top: int) -> str:
     return packed(np.where(np.isnan(code), -128, code).astype(np.int8).tobytes())
 
 
-def volume(run: Run, fields: list, can_radius: float | None, read=lambda t, path: read_field(path)) -> dict:
-    """Velocity on the solver's own grid at every saved frame up to VOLUME_END_MS, with the bullet's last stretch of barrel."""
+def shown_frames(run: Run, fields: list) -> list:
+    """Every saved frame up to VOLUME_END_MS, from the start of the clock or, with a bullet, the start of the run."""
     last = min(fields, key=lambda f: abs(f[0] * 1e3 - VOLUME_END_MS))[0]
     chosen = [f for f in fields if (run.mode == "bullet" or f[0] >= -1e-9) and f[0] <= last]
     if len(chosen) > MAX_FRAMES:
         chosen = [chosen[i] for i in np.linspace(0, len(chosen) - 1, MAX_FRAMES).round().astype(int)]
-    frames = []
+    return chosen
+
+
+def volume(run: Run, fields: list, can_radius: float | None, read=lambda t, path: read_field(path)) -> dict:
+    """Velocity on the solver's own grid at the shown frames, with the bullet's last stretch of barrel."""
+    chosen, frames = shown_frames(run, fields), []
     for t, path in chosen:
         box, speeds = velocity(run, *read(t, path), can_radius)
         frames.append(speeds)
     top = top_speed(frames)
     return {"times": [round(t * 1e3, 3) + 0.0 for t, _ in chosen], "u": [coded_speed(f, top) for f in frames], "max": top, **box}
+
+
+def saved_beside(fields: list, kind: str) -> list | None:
+    """The files of another kind that go with these 3D fields, or None unless each has one."""
+    files = [path.with_name(path.name.replace("field_", f"{kind}_")) for _, path in fields]
+    return files if files and all(f.exists() for f in files) else None
+
+
+def _gas_behind(run: Run, t: float, z: np.ndarray, open_: np.ndarray) -> np.ndarray:
+    """Temperature, propellant gas and outside air in the barrel cells that flow_reader adds, from the mid-plane slice nearest in time."""
+    boxes, names = read_slice(min(run.files("slice"), key=lambda f: abs(f[0] - t))[1])[1], ("T", "Y", "A")
+    # A slice holds stale values where the bullet is.
+    line = _bore_line([b | {name: np.where(b["V"] > 0, b[name], np.nan) for name in names} for b in boxes], z, names)
+    # The bullet may have moved since the slice, so what it covered there takes the gas next to it.
+    line = [np.interp(z, z[good], v[good]) if (good := ~np.isnan(v)).any() else v for v in line]
+    return np.where(open_, np.array(line)[:, :, None, None], np.nan)
+
+
+def _in_can(run: Run, corner: np.ndarray, h: float, shape: tuple) -> np.ndarray:
+    """Cells [z, y, x] that reach into the can's inside."""
+    low, _, held, _ = can_inside(run)
+    held = maximum_filter(held, 2 * round(h * 1e3 / USED_CELL_MM / 2) + 1)
+    # Behind the can's rear face is no inside, though a corner beside the barrel can look like it.
+    held[:, :, :max(0, round((triangles(run.can_stl)[..., 2].min() - low[2]) / USED_CELL_MM))] = False
+    at = [np.rint(((corner[c] + h * (np.arange(n) + 0.5)) * 1e3 - low[c]) / USED_CELL_MM).astype(int) for c, n in enumerate(shape[::-1])]
+    there = [(k >= 0) & (k < n) for k, n in zip(at, held.shape)]
+    found = held[np.ix_(*(np.clip(k, 0, n - 1) for k, n in zip(at, held.shape)))] & (there[0][:, None, None] & there[1][:, None] & there[2])
+    return found.transpose(2, 1, 0)
+
+
+def volume_gas(run: Run, fields: list, can_radius: float | None, nz: int, read=lambda t, path: read_field(path)) -> dict | None:
+    """What the gas is, in the cells and frames of `volume`, which is nz cells long. None for runs that didn't save it."""
+    chosen = shown_frames(run, fields)
+    files = saved_beside(chosen, "gas")
+    if files is None:
+        return None
+    # Without record.rear the solver couldn't tell the can's own air from the air around it.
+    names, inside = ["temperature", "gas"], None
+    if can_radius and "record.rear" in run.inputs:
+        names.append("outside_air")
+    frames: dict[str, list] = {name: [] for name in names}
+    for (t, path), file in zip(chosen, files):
+        corner, h, values = read_field(file)
+        if extra := nz - values.shape[1]:
+            corner, _, flow = read(t, path)
+            values = np.concatenate([_gas_behind(run, t, corner[2] + h * (np.arange(extra) + 0.5), ~np.isnan(flow[2, :extra])), values[:3]], axis=1)
+        _, shown = velocity(run, corner, h, values, can_radius)
+        if "outside_air" in names:
+            inside = _in_can(run, corner, h, shown.shape[1:]) if inside is None else inside
+            shown = np.stack([shown[0], shown[1], np.where(np.isnan(shown[2]), np.nan, shown[2] * inside)])
+        for name, one in zip(names, shown):
+            # Half precision is plenty for one byte per cell.
+            frames[name].append(one.astype(np.float16))
+    return {name: coded_frames(of, "linear", None if name == "temperature" else 1) for name, of in frames.items()}
+
+
+def wall_heat(run: Run, fields: list) -> dict | None:
+    """Heat going into the can's walls in kW/m2 at the frames of `volume`, for the cells that hold wall. None for runs that didn't save it."""
+    chosen = shown_frames(run, fields)
+    files = saved_beside(chosen, "wall") if run.can_stl else None
+    if files is None:
+        return None
+    walls = [read_wall(f) for f in files]
+    corner, h = walls[0][:2]
+    size = 1 + max(int(place.max(initial=0)) for _, _, place, _ in walls)
+    numbers = [np.ravel_multi_index(place[::-1].astype(int), (size,) * 3) for _, _, place, _ in walls]
+    cells = np.unique(np.concatenate(numbers))
+    if not len(cells):
+        return None
+    frames = []
+    for at, (*_, flux) in zip(numbers, walls):
+        frames.append(np.full(len(cells), np.nan))
+        frames[-1][np.searchsorted(cells, at)] = flux / 1e3
+    first = corner + h / 2 + [0, 0, run.shift]
+    place = np.stack(np.unravel_index(cells, (size,) * 3)[::-1]).astype("<i2")
+    return {"n": len(cells), "h": round(h * 1e3, 5), **{f"{c}0": round(v * 1e3, 4) for c, v in zip("xyz", first)}, "cells": packed(place.tobytes()),
+            "times": [round(t * 1e3, 3) + 0.0 for t, _ in chosen], **coded_frames(frames, "log", None)}
 
 
 def on_cut(values: np.ndarray) -> np.ndarray:
@@ -546,6 +649,10 @@ def flow_data(run: Run) -> tuple[dict, dict | None]:
     }
     if wide := run.files("wide"):
         data["wide"] = volume(run, wide, radius)
+    if (gas := volume_gas(run, fields, radius, data["vol"]["nz"], read)) is not None:
+        data["vol"]["gas"] = gas
+    if (heat := wall_heat(run, fields)) is not None:
+        data["wall_heat"] = heat
     if can is not None:
         data["can"] = packed(stl_bytes(can))
         if (air := air_paths(run, fields, read, run.files("wide"))) is not None:

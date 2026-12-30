@@ -49,7 +49,7 @@ An app makes one to share a run. The simulator stores it, serves it to whoever h
 - `shared` is `true` in the manifest, and missing in every other file.
 - There is no STL file, no `can.file`, no `setup.mount_file` and no `setup.mount_z_mm`. The simulator refuses a copy that has one.
 - `can` in `results/flow-can.json` is **the whole suppressor, only moved along z**, so leaving out the STL alone hides nothing. An app has to tell people that, or put a coarser model there. GunCAD Bench shares the whole one and says so.
-- With a coarser model, `loops.can` has to follow it. `plane` shows where the metal is to within one cell, which can be as small as 0.125 mm, so make its cells larger too.
+- With a coarser model, `loops.can` has to follow it. `plane` shows where the metal is to within one cell, which can be as small as 0.125 mm, so make its cells larger too. `wall_heat` does the same in 3D: leave it out. `vol` shows it in cells of its own size, in `u` and in `gas`.
 - `run_id` is the copy's own, and `content_sha256` goes with it. Leave out anything a viewer doesn't need: file names, costs, the names in `solver` and its notes.
 
 ## `results/flow-can.json` and `results/flow-bare.json`
@@ -103,6 +103,34 @@ What they don't show:
 - `R`, `z0`: x and y run from −R to R, and z starts at z0, at cell centres
 
 Runs since 25 December 2026 save a frame every 0.05 ms for the first 3 ms, then every 0.25 ms. Earlier ones have 0.04 ms up to about 0.85 ms with the bullet or 1 ms without it, then 0.25 ms.
+
+#### `vol.gas`: what the gas is
+
+`temperature`, `gas` and `outside_air` in the same cells and frames as `vol`, for drawing the gas as a solid. They mean what they do in [`plane`](#plane-and-planewide-the-gas-on-the-cut-through-the-bore), and `outside_air` is there in the same cases. Missing in runs that didn't save it.
+
+- Each has `lo`, `hi`, `scale` and `d`. `d` is a list with one packed uint8 array per frame, `[nz][n][n]` for z, y, x position
+- Code 0 is solid, or beside the can: the same cells as −128 in `u`. Other codes are read as in `plane`
+- `temperature` has its own `hi`, so its colours differ a little from those of `plane` unless you use one scale for both
+- Where `ssim pack` fills in the bore behind the saved 3D flow, these come from the mid-plane slice nearest in time, the same across the bore. For the picture only, like `u` there
+- `outside_air` is 0 in cells that don't reach the can's inside
+
+### `wall_heat`: heat going into the can's walls
+
+How much heat the walls take at each moment, so they can light up as hot gas hits them. Only in `flow-can.json`, and missing in runs that didn't save it.
+
+- `n`: cells that hold wall
+- `h`: cell size in mm. It is the can's own cell size, 1 mm unless the run was set up otherwise
+- `x0`, `y0`, `z0`: centre of cell 0, 0, 0 in mm
+- `cells`: packed little-endian int16, `[3][n]`: all x indices, then all y, then all z. A cell's centre is at `x0 + h · i`, and so on
+- `times`: the same as in `vol`
+- `lo`, `hi`, `scale`, `d`: the flux in **kW/m²**. `d` is a list with one packed uint8 array of `n` per frame. The scale is `log`, read as in `plane`
+
+Code 0 means no figure: the first frame of a run, or a cell without wall in that frame. Code 1 is no heat. Walls that give heat back to colder gas are stored as that too.
+
+- **It is an average over the wall in each cell.** A thin baffle can have both faces in one cell, so the figure can't tell them apart.
+- **Don't add it up to get a total.** The file doesn't hold each cell's wall area. Use `results.can.heat`.
+- **The outer skin can have gaps,** because the solver measures out to half a millimetre inside the largest diameter.
+- **It comes from a wall law and a wall that stays at one temperature.** Nothing here is checked against a measured can.
 
 ### `wide`: the plume farther out
 

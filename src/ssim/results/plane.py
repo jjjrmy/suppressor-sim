@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from ssim.results.flow import BARREL_FROM_MM, USED_CELL_MM, VOLUME_END_MS, can_inside, packed, triangles
+from ssim.results.flow import BARREL_FROM_MM, USED_CELL_MM, VOLUME_END_MS, can_inside, coded, triangles
 from ssim.results.run import Run, read_field, read_slice
 
 # Name: scale and top. None takes the largest value in the run.
@@ -65,16 +65,6 @@ def air_inside(run: Run):
         return np.where(there, box["A"] * cut[np.clip(x, 0, cut.shape[0] - 1)[None], np.clip(z, 0, cut.shape[1] - 1)[:, None]], 0)
 
     return share
-
-
-def coded(values: np.ndarray, scale: str, high: float | None) -> dict:
-    """uint8: 0 is solid, 1 to 255 run from 0 to high."""
-    if high is None:
-        high = max(float(f"{np.nanmax(values) * 1.001:.5g}"), 1e-3)
-    kept = np.clip(np.nan_to_num(values), 0, high)
-    at = np.log1p(kept) / np.log1p(high) if scale == "log" else kept / high
-    code = np.where(np.isnan(values), 0, 1 + np.round(at * 254)).astype(np.uint8)
-    return {"lo": 0, "hi": high, "scale": scale, "d": packed(code.tobytes())}
 
 
 def plane_data(run: Run) -> tuple[dict, dict] | None:

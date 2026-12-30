@@ -45,6 +45,21 @@ def write_field(path: Path, t: float, base: float, front: float, dx: float = 0.0
     path.write_bytes(struct.pack("<2d3i4f4f", t, base, n, n, nz, -n * dx / 2, -n * dx / 2, z0, dx, *scale) + code.tobytes())
 
 
+def write_gas(run: Path, flux) -> None:
+    """Beside each 3D field, gas at 800 K that is a quarter propellant and half outside air, and flux(frame) W/m2 into three cells of wall."""
+    for path in (run / "out").glob("field_*.bin"):
+        head, code = path.read_bytes()[:44], np.frombuffer(path.read_bytes(), "<i2", offset=60).reshape(4, -1)
+        scale = np.array([800, 0.25, 0.5, 1.2], "<f4") / 32000
+        path.with_name(path.name.replace("field", "gas")).write_bytes(head + scale.tobytes() + np.where(code == -32768, code, 32000).astype("<i2").tobytes())
+        frame = int(path.stem[-5:])
+        # Nothing is measured before the first step, and the last cell has no wall in frame 5.
+        n = 0 if frame == 0 else 2 if frame == 5 else 3
+        place = np.array([[2, 0, 7], [3, 1, 7], [0, 4, 25]], "<i2")[:, :n]
+        path.with_name(path.name.replace("field", "wall")).write_bytes(
+            head[:16] + struct.pack("<3i4fi", 20, 20, 30, -0.010, -0.010, 0.0, 0.001, n) + np.full(n, 1e-6, "<f4").tobytes()
+            + np.array(flux(frame)[:n], "<f4").tobytes() + place.tobytes())
+
+
 def write_slice(path: Path, t: float, base: float, front: float, hot: float) -> None:
     n, dx = 16, 0.0015
     values = np.ones((7, n, n), "<f4")
@@ -203,6 +218,67 @@ def test_fills_in_the_barrel_behind_the_bullet(tmp_path):
     behind = at < base
     assert behind.any() and np.allclose(along[behind], 300 * (at[behind] - breech) / (base - breech), rtol=0.02)
     assert np.isnan(along[(at > base) & (at < base + 0.015)]).all()
+
+
+def test_gas_in_3d_and_heat_into_the_walls(tmp_path):
+    can, bare = make_run(tmp_path / "can", True, 1e3, "bullet"), make_run(tmp_path / "bare", False, 1e4, "bullet")
+    (can / "case.inputs").write_text(CASE + "record.rear = 0\n")
+    handoff = json.loads((can / "handoff/handoff.json").read_text())
+    handoff["bullet"]["length_m"] = 0.015
+    dx, nx, nz = 0.0015, 16, 80
+    for run in (can, bare):
+        (run / "handoff/handoff.json").write_text(json.dumps(handoff))
+        for path in (run / "out").glob("slice_*.bin"):
+            values = np.ones((9, nz, nx), "<f4")
+            values[1], values[2], values[8] = AMBIENT, 1200, 0
+            # Where the bullet is, a slice holds nothing of use.
+            values[0, 40:44], values[2, 40:44] = 0, 9e9
+            path.write_bytes(path.read_bytes()[:16] + struct.pack("<5i3d", 0, 0, nx - 1, 0, nz - 1, -nx * dx / 2, -0.09, dx) + values.tobytes())
+
+    def flows():
+        data, m = pack(Run(can), Run(bare))
+        z = zipfile.ZipFile(io.BytesIO(data))
+        return [json.loads(z.read(m["results"]["flow"][k])) for k in ("can", "bare")]
+
+    before = flows()
+    assert all("gas" not in f["vol"] and "wall_heat" not in f for f in before)
+    write_gas(can, lambda frame: [1e6 * frame, -5e3, 2e7])
+    write_gas(bare, lambda frame: [1e6, 1e6, 1e6])
+    after = flows()
+    heat = after[0]["wall_heat"]
+    for old, new, names in zip(before, after, ({"temperature", "gas", "outside_air"}, {"temperature", "gas"})):
+        v = new["vol"]
+        shape = v["nz"], v["n"], v["n"]
+        assert set(v["gas"]) == names and all(len(f["d"]) == len(v["times"]) and (f["lo"], f["scale"]) == (0, "linear") for f in v["gas"].values())
+        z = v["z0"] + v["h"] * np.arange(v["nz"])
+        rear, axis = 1000 * (MUZZLE - 0.009), v["h"] * (np.arange(v["n"]) - (v["n"] - 1) / 2)
+        r = np.hypot(axis[:, None], axis)
+        for n in range(len(v["times"])):
+            solid = unpacked(v["u"][n]).reshape(3, *shape)[2] == -128
+            code = {k: unpacked(f["d"][n], np.uint8).reshape(shape) for k, f in v["gas"].items()}
+            assert all(((c == 0) == solid).all() for c in code.values())
+            kelvin = (code["temperature"] - 1.0) / 254 * v["gas"]["temperature"]["hi"]
+            assert v["z0"] < -46 and np.allclose(kelvin[(z > rear)[:, None, None] & ~solid], 800, atol=4)
+            # Behind the saved box it is what the slices hold.
+            assert np.allclose(kelvin[(z < rear)[:, None, None] & ~solid], 1200, atol=4) and set(code["gas"][(z < rear)[:, None, None] & ~solid]) == {255}
+            if "outside_air" in code:
+                held = (z > 14)[:, None, None] & (z < 26)[:, None, None] & (r < 5)
+                assert set(code["outside_air"][held]) == {128} and set(code["outside_air"][z > 34].ravel()) == {1}
+        # Nothing else in the file changes.
+        del v["gas"]
+        assert {k: w for k, w in new.items() if k != "wall_heat"} == old
+    assert "wall_heat" not in after[1] and heat["times"] == after[0]["vol"]["times"]
+    assert (heat["n"], heat["h"], heat["x0"], heat["y0"], heat["z0"], heat["scale"]) == (3, 1, -9.5, -9.5, 0.5, "log")
+    # In order of z, then y, then x.
+    assert unpacked(heat["cells"], "<i2").reshape(3, 3).tolist() == [[2, 0, 7], [3, 1, 7], [0, 4, 25]]
+    code = np.stack([unpacked(d, np.uint8) for d in heat["d"]])
+    assert not code[0].any() and code[5, 2] == 0 and (code[1:, 1] == 1).all()
+    assert np.allclose((heat["hi"] + 1) ** ((code[1:, 0] - 1.0) / 254) - 1, 1e3 * np.arange(1, len(code)), rtol=0.03)
+
+    # With a frame missing there is none of it.
+    (can / "out/gas_00003.bin").unlink()
+    (can / "out/wall_00003.bin").unlink()
+    assert flows()[0] == before[0]
 
 
 def test_mid_plane_fields(packed):
