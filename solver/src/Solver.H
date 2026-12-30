@@ -153,7 +153,10 @@ public:
     void bank_heat ();
     void write_heat ();
     void write_slice ();
-    void write_field (char const* kind, std::vector<amrex::Real> const& box, int level) const;
+    std::ofstream open_frame (std::string const& kind, amrex::Geometry const& g, amrex::Box const& region, std::string& path) const;
+    void write_field (char const* kind, std::vector<amrex::Real> const& box, int level, bool gas = false) const;
+    // Needs filled ghosts and the last step's dt; 0 before the first step.
+    void write_wall_flux (amrex::Real dt) const;
     // Everything recorded so far is on disk, or the run stops.
     void flush_records ();
     void write_checkpoint ();
@@ -190,6 +193,9 @@ public:
     std::vector<amrex::Real> m_field_box;
     double m_field_dt = 4e-5, m_field_dt_late = 2.5e-4, m_field_switch = 1e-3;
     int m_field_level = 0, m_nfield = 0;
+    // Also the gas in that box, and the heat going into the can's walls on the cells of m_wall_level.
+    bool m_field_gas = false;
+    int m_wall_level = 0;
     // A larger, coarser box around it, written at the same times.
     std::vector<amrex::Real> m_wide_box;
     int m_wide_level = 0;

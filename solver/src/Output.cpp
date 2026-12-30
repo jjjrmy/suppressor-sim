@@ -264,9 +264,29 @@ void Solver::write_slice ()
     check_written(f, name.str());
 }
 
-// 3D box: float64 time, bullet base; int32 nx,ny,nz; float32 x0,y0,z0,dx (first cell's corner); float32 scale[4];
-// then int16 u,v,w,p with x fastest. Value = int16 * scale, and -32768 marks solid.
-void Solver::write_field (char const* kind, std::vector<Real> const& box, int level) const
+// The next 3D output file of a kind, begun with what they all begin with:
+// float64 time, bullet base; int32 nx,ny,nz; float32 x0,y0,z0,dx (first cell's corner).
+std::ofstream Solver::open_frame (std::string const& kind, Geometry const& g, Box const& region, std::string& path) const
+{
+    std::ostringstream name;
+    name << m_out << "/" << kind << "_" << std::setw(5) << std::setfill('0') << m_nfield << ".bin";
+    path = name.str();
+    std::ofstream f(path, std::ios::binary);
+    const auto lo = amrex::lbound(region);
+    const auto len = amrex::length(region);
+    const double head[2] = {m_time, m_bullet.active ? m_bullet.base(m_time) : 0.0};
+    const std::int32_t dims[3] = {len.x, len.y, len.z};
+    const float grid[4] = {float(g.ProbLo(0) + lo.x * g.CellSize(0)), float(g.ProbLo(1) + lo.y * g.CellSize(1)),
+                           float(g.ProbLo(2) + lo.z * g.CellSize(2)), float(g.CellSize(0))};
+    f.write(reinterpret_cast<char const*>(head), sizeof(head));
+    f.write(reinterpret_cast<char const*>(dims), sizeof(dims));
+    f.write(reinterpret_cast<char const*>(grid), sizeof(grid));
+    return f;
+}
+
+// 3D box, after what open_frame writes: float32 scale[4], then int16 u,v,w,p with x fastest. Value = int16 * scale, and -32768 marks solid.
+// With gas the four values are temperature in K, propellant gas share, outside air share and density in kg/m3.
+void Solver::write_field (char const* kind, std::vector<Real> const& box, int level, bool gas) const
 {
     const int out = std::min(level, finest_level);
     auto const& g = geom[out];
@@ -279,8 +299,6 @@ void Solver::write_field (char const* kind, std::vector<Real> const& box, int le
     auto const& a = gathered.array();
     const Eos eos = m_eos;
     const Real rmin = m_rho_min, pmin = m_p_min;
-    const auto lo = amrex::lbound(region);
-    const auto len = amrex::length(region);
     for (int lev = 0; lev <= out; ++lev) {
         auto const& L = m_lev[lev];
         const int r = 1 << (out - lev);
@@ -295,6 +313,11 @@ void Solver::write_field (char const* kind, std::vector<Real> const& box, int le
                 Real u[NCONS], q[NPRIM];
                 for (int m = 0; m < NCONS; ++m) { u[m] = U(iv, m); }
                 cons_to_prim(u, q, eos, rmin, pmin);
+                if (gas) {
+                    a(i,j,k,0) = float(eos.temperature(q[QRHO], q[QP], q[QY])); a(i,j,k,1) = float(q[QY]);
+                    a(i,j,k,2) = float(u[UA] / q[QRHO]); a(i,j,k,3) = float(q[QRHO]);
+                    return;
+                }
                 a(i,j,k,0) = float(q[QU]); a(i,j,k,1) = float(q[QV]); a(i,j,k,2) = float(q[QW]); a(i,j,k,3) = float(q[QP]);
             });
         }
@@ -310,19 +333,11 @@ void Solver::write_field (char const* kind, std::vector<Real> const& box, int le
             s[m * n + c] = std::isnan(x) ? std::int16_t(-32768) : std::int16_t(std::lround(x / scale[m]));
         }
     }
-    std::ostringstream name;
-    name << m_out << "/" << kind << "_" << std::setw(5) << std::setfill('0') << m_nfield << ".bin";
-    std::ofstream f(name.str(), std::ios::binary);
-    const double head[2] = {m_time, m_bullet.active ? m_bullet.base(m_time) : 0.0};
-    const std::int32_t dims[3] = {len.x, len.y, len.z};
-    const float grid[4] = {float(g.ProbLo(0) + lo.x * g.CellSize(0)), float(g.ProbLo(1) + lo.y * g.CellSize(1)),
-                           float(g.ProbLo(2) + lo.z * g.CellSize(2)), float(g.CellSize(0))};
-    f.write(reinterpret_cast<char const*>(head), sizeof(head));
-    f.write(reinterpret_cast<char const*>(dims), sizeof(dims));
-    f.write(reinterpret_cast<char const*>(grid), sizeof(grid));
+    std::string path;
+    std::ofstream f = open_frame(kind, g, region, path);
     f.write(reinterpret_cast<char const*>(scale), sizeof(scale));
     f.write(reinterpret_cast<char const*>(s.data()), std::streamsize(s.size() * 2));
-    check_written(f, name.str());
+    check_written(f, path);
 }
 
 namespace {

@@ -13,7 +13,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
-from slices import FIELDS, axis_line, read_field, read_slice  # noqa: E402
+from slices import FIELDS, GAS, axis_line, read_field, read_slice, read_wall  # noqa: E402
 
 EXE = Path(os.environ.get("SSIM_SOLVER", HERE.parent / "build" / "ssim_solver")).resolve()
 OUT = HERE.parent / "runs" / "tests"
@@ -293,6 +293,64 @@ def test_records():
           "wall heat %.3f J in bins, %.3f J from the log, gas lost %.3f J (with the bullet's work); wall area %+.1f%%; chambers off the probes %.1f%%; "
           "surface off the probe by %.1f%% of the peak on average, area %+.4f%%; different after a restart: %s; peak heat %.0f W" % (
               heat, seen, lost, 100 * (bins["area_m2"].sum() / area - 1), 100 * room, 100 * sound, 100 * size, differ or "nothing", q["q_one"].max()))
+
+
+def test_gas_and_walls():
+    """The 3D gas is the slices' gas, the wall flux adds up to the recorder's heat, and saving them changes nothing else, also after a restart."""
+    every = 2e-5
+    args = dict(amr__n_cell=[32, 32, 48], amr__max_level=1, geometry__prob_lo=[-0.032, -0.032, 0], geometry__prob_hi=[0.032, 0.032, 0.096],
+                geometry__is_periodic=[0, 0, 0], bc__lo=["wall"] * 3, bc__hi=["wall"] * 3, refine__zones="z", refine__z__cyl=[0.017, 0.02, 0.076],
+                refine__z__level=1, solid__tubes="t", solid__t=[0.0113, 0.0147, 0.024, 0.072], init__regions="a", init__a__cyl=[0.0112, 0.03, 0.06],
+                init__a__p=1.5e6, init__a__T=1500, init__a__Y=1, turb__model="ke", wall__friction=1, wall__temperature=300,
+                bullet__outline_s=[0, 0, 0.01, 0.01], bullet__outline_r=[0, 0.0045, 0.0045, 0], bullet__t=[0, 1], bullet__z=[0.03, 200.03],
+                bullet__v=[200, 200], run__plane_z=0.072, run__stop_time=8e-5, run__slice_dt=every,
+                # Every step, so there is a row for each 3D frame.
+                record__on=1, record__dt=1e-9, record__rear=0.024, record__radius=0.013,
+                field__box=[-0.0159, -0.0159, 0.0201, 0.0159, 0.0159, 0.0759], field__level=1, field__dt=every)
+    # On cells twice as large as the walls' own, to check that finer ones are added up.
+    more = dict(field__gas=1, field__wall_level=0)
+    plain, _ = run("gas_off", **args)
+    whole, _ = run("gas_on", **args, **more)
+    run("gas_parts", **args, **more, run__max_step=60)
+    parts, _ = run("gas_parts", **args, **more, run__restart=1)
+    names = lambda out, kind: [f.name for f in sorted(out.glob(f"{kind}_*.bin"))]
+    same = ("probes.csv", "diag.csv", "live.csv", "wall_heat.csv", *names(plain, "slice"), *names(plain, "field"))
+    differ = [f for f in same if (plain / f).read_bytes() != (whole / f).read_bytes()]
+    differ += [f for f in names(whole, "gas") if (whole / f).read_bytes() != (parts / f).read_bytes()]
+    live, slices = table(whole / "live.csv"), {read_slice(f)[0]: read_slice(f)[2] for f in whole.glob("slice_*.bin")}
+    count = len(names(whole, "field"))
+    lined_up = count == 5 and count == len(names(whole, "gas")) == len(names(whole, "wall")) == len(names(parts, "wall")) and not names(plain, "gas")
+    off, sums, compared = 0, [], 0
+    for n in range(count):
+        file = whole / f"gas_{n:05d}.bin"
+        t, base, (x0, y0, z0), dx, gas = read_field(file, GAS)
+        head, scale = file.read_bytes()[:44], np.frombuffer(file.read_bytes(), "<f4", 4, 44)
+        when, _, h, _, area, flux = read_wall(whole / f"wall_{n:05d}.bin")
+        lined_up &= head == (whole / f"field_{n:05d}.bin").read_bytes()[:44] and when == t and t in slices
+        row = round(-y0 / dx)
+        for b in slices.get(t, []):
+            if b["lev"] != 1:
+                continue
+            x, z = (np.round((b[a] - low) / dx).astype(int) + np.arange(m) for a, low, m in (("x0", x0, b["V"].shape[1]), ("z0", z0, b["V"].shape[0])))
+            i, k = (np.flatnonzero((v >= 0) & (v < m)) for v, m in ((x, gas["T"].shape[2]), (z, gas["T"].shape[0])))
+            here, open_ = np.ix_(k, i), b["V"][np.ix_(k, i)] > 0
+            for name, step in zip(GAS, scale):
+                saved = gas[name][np.ix_(z[k], [row], x[i])][:, 0]
+                lined_up &= bool((np.isfinite(saved) == open_).all())
+                # In steps of the 16-bit code; rounding makes half a step.
+                off = max(off, float(np.abs(saved - b[name][here])[open_].max(initial=0) / step))
+            compared += int(open_.sum())
+        again = read_wall(parts / f"wall_{n:05d}.bin")
+        lined_up &= np.array_equal(again[4], area) and np.allclose(again[5], flux, rtol=1e-5, atol=1)
+        if n:
+            at = int(np.argmin(np.abs(live["t_s"] - t)))
+            sums.append(float((area.astype(float) * flux).sum()) / live["can_heat_W"][at] - 1)
+        else:
+            lined_up &= len(area) == 0
+        lined_up &= abs(h - 0.002) < 1e-8
+    check("Saved gas and wall flux agree with the slices and the recorder", not differ and lined_up and compared > 1000 and off < 0.6 and max(map(abs, sums)) < 1e-5,
+          "%d cells off the slices by at most %.2f of a step, flux times area off the recorded heat by %s, frames line up: %s, different without them or after a restart: %s"
+          % (compared, off, " ".join("%.1e" % v for v in sums), bool(lined_up), differ or "nothing"))
 
 
 def test_dye():

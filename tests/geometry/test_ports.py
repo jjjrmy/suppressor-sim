@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import sys
 
@@ -95,3 +96,19 @@ def test_the_case_maker_adds_zones_only_when_asked(ported, tmp_path):
     rest = [line for line in lines if not line.startswith(("refine.port", "refine.zones"))]
     assert rest == [line for line in usual.splitlines() if not line.startswith("refine.zones")]
 
+
+def test_the_case_maker_saves_the_gas_of_bullet_runs(ported, tmp_path):
+    hand_off = ROOT / "data/handoffs/9mm-luger-16in/147-xtp-ultimate-max-50mm/handoff.json"
+    bare = tmp_path / "bare"
+    shutil.copytree(ported, bare)
+    (bare / "can.stl").unlink()
+
+    def made(folder, *extra):
+        subprocess.run([sys.executable, ROOT / "solver/tools/make_case.py", folder, tmp_path / "x.inputs", *extra], check=True, capture_output=True)
+        lines = (line.split(" = ") for line in (tmp_path / "x.inputs").read_text().splitlines()[1:])
+        return {k: v for k, v in lines if k in ("field.gas", "field.wall_level")}
+
+    shot = "--mode", "bullet", "--handoff", hand_off
+    assert made(ported, *shot, "--fine-level", "4") == {"field.gas": "1", "field.wall_level": "4"} and made(bare, *shot) == {"field.gas": "1"}
+    assert made(ported, *shot, "--no-record") == {"field.gas": "1"} and made(ported, *shot, "--field-dt", "0") == {} == made(ported)
+    assert made(ported, *shot, "--set", "field.gas=0")["field.gas"] == "0"

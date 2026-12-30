@@ -1,10 +1,11 @@
-"""Read the solver's mid-plane slice and 3D field files."""
+"""Read the solver's mid-plane slice, 3D field and wall heat files."""
 from pathlib import Path
 
 import numpy as np
 
 # v, the swirl through the plane, needs wall friction: 9 values hold NaN there without it. Older files have 8 values, or 7 without v.
 FIELDS = ("V", "p", "T", "rho", "u", "w", "Y", "v", "A")
+GAS = ("T", "Y", "A", "rho")
 
 
 def _columns(data):
@@ -51,8 +52,8 @@ def axis_line(path, x=0.0):
     return t, base, dict(zip(("z",) + FIELDS, a.T))
 
 
-def read_field(path):
-    """Time, bullet base, first-cell corner, cell size and {u, v, w, p} arrays [z, y, x]; NaN is solid."""
+def read_field(path, names=("u", "v", "w", "p")):
+    """Time, bullet base, first-cell corner, cell size and {u, v, w, p} arrays [z, y, x]; NaN is solid. A gas file holds GAS instead."""
     data = Path(path).read_bytes()
     t, base = np.frombuffer(data, "<f8", 2)
     nx, ny, nz = np.frombuffer(data, "<i4", 3, 16)
@@ -60,4 +61,13 @@ def read_field(path):
     scale = np.frombuffer(data, "<f4", 4, 44)
     raw = np.frombuffer(data, "<i2", 4 * nx * ny * nz, 60).reshape(4, nz, ny, nx)
     vals = np.where(raw == -32768, np.nan, raw * scale[:, None, None, None])
-    return t, base, (x0, y0, z0), dx, dict(zip(("u", "v", "w", "p"), vals))
+    return t, base, (x0, y0, z0), dx, dict(zip(names, vals))
+
+
+def read_wall(path):
+    """Time, first-cell corner, cell size, and the cells [i, j, k], their wall area in m2 and the heat flux into it in W/m2."""
+    data = Path(path).read_bytes()
+    n = int(np.frombuffer(data, "<i4", 1, 44)[0])
+    x0, y0, z0, dx = np.frombuffer(data, "<f4", 4, 28)
+    area, flux = np.frombuffer(data, "<f4", 2 * n, 48).reshape(2, n)
+    return np.frombuffer(data, "<f8", 1)[0], (x0, y0, z0), dx, np.frombuffer(data, "<i2", 3 * n, 48 + 8 * n).reshape(3, n), area, flux

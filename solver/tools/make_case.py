@@ -192,6 +192,10 @@ def main():
         r = max(zones["can"][1][0] if has_can else 0, 0.04)
         p |= {"field.box": [1e-5 - r, 1e-5 - r, min(rear, muzzle - 0.07), r - 1e-5, r - 1e-5, ref + 0.08], "field.level": a.field_level,
               "field.dt": a.field_dt, "field.dt_late": a.field_dt_late, "field.switch_time": a.field_switch}
+        if a.mode == "bullet":
+            p["field.gas"] = 1
+            if a.record and has_can:
+                p["field.wall_level"] = a.fine_level
         if a.wide_level >= 0:
             w = 0.12 - 1e-5
             p |= {"field.wide_box": [-w, -w, exit_z - 0.06, w, w, ref + 0.2], "field.wide_level": a.wide_level}

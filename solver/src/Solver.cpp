@@ -127,7 +127,7 @@ void check_keys ()
     const std::map<std::string, Names> known{
         {"run", {"stop_time", "max_step", "cfl", "slice_dt", "slice_dt_late", "slice_switch", "diag_int", "plane_z", "wall_limit_s", "out",
                  "rho_min", "p_min", "checkpoint_wall_s", "restart", "debug_cells", "flux", "limiter", "scheme"}},
-        {"field", {"box", "level", "dt", "dt_late", "switch_time", "wide_box", "wide_level"}},
+        {"field", {"box", "level", "dt", "dt_late", "switch_time", "wide_box", "wide_level", "gas", "wall_level"}},
         {"gas", {"gamma_air", "R_air", "gamma_gas", "R_gas", "b_gas", "p_ambient", "T_ambient", "Y_ambient"}},
         {"bc", {"lo", "hi"}},
         {"solid", {"stl", "stl_scale", "tubes", "spheres"}},
@@ -209,6 +209,9 @@ Solver::Solver ()
             pp.query("dt", m_field_dt);
             pp.query("dt_late", m_field_dt_late);
             pp.query("switch_time", m_field_switch);
+            pp.query("gas", m_field_gas);
+            m_wall_level = max_level;
+            pp.query("wall_level", m_wall_level);
         }
         if (pp.queryarr("wide_box", m_wide_box)) {
             AMREX_ALWAYS_ASSERT(m_wide_box.size() == 6 && !m_field_box.empty());
@@ -1528,10 +1531,17 @@ Real Solver::compute_dt ()
 
 void Solver::run ()
 {
-    auto field_due = [&] {
+    auto field_due = [&] (Real dt) {
         if (m_time < m_next_field * (1 - 1e-9)) { return; }
         write_field("field", m_field_box, m_field_level);
         if (!m_wide_box.empty()) { write_field("wide", m_wide_box, m_wide_level); }
+        if (m_field_gas) {
+            write_field("gas", m_field_box, m_field_level, true);
+            if (m_rec.on && m_rec.can) {
+                if (dt > 0) { for (int lev = 0; lev <= finest_level; ++lev) { fill_ghosts(lev, m_lev[lev].U); } }
+                write_wall_flux(dt);
+            }
+        }
         ++m_nfield;
         while (m_next_field <= m_time) { m_next_field += m_next_field < m_field_switch * (1 - 1e-9) ? m_field_dt : m_field_dt_late; }
     };
@@ -1541,7 +1551,7 @@ void Solver::run ()
         write_diag(0);
         write_probes();
         if (m_slice_dt > 0) { write_slice(); }
-        field_due();
+        field_due(0);
     }
     auto count_cells = [&] {
         long n = 0;
@@ -1585,7 +1595,7 @@ void Solver::run ()
             write_slice();
             m_next_slice += m_next_slice < m_slice_switch * (1 - 1e-9) ? m_slice_dt : m_slice_late;
         }
-        field_due();
+        field_due(dt);
         if (m_chk_wall > 0 && !done && (last || wall > next_chk)) { write_checkpoint(); next_chk = wall + m_chk_wall; }
         if (last) { break; }
     }

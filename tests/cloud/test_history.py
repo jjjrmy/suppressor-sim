@@ -193,3 +193,20 @@ def test_sound_and_heat_are_worked_out_before_packing(volume, monkeypatch):
     assert states() == {"can": "ready"}
     can = json.loads(zipfile.ZipFile(volume.root / "can" / remote.RESULT).read("manifest.json"))["results"]["can"]
     assert can["spl_1m_dBA"] == 131.0 and "heat" not in can
+
+
+def test_a_download_without_the_3d_output(tmp_path, monkeypatch):
+    out = tmp_path / "volume/x/out"
+    out.mkdir(parents=True)
+    names = {"field_00000.bin", "wide_00000.bin", "gas_00000.bin", "wall_00000.bin"}
+    for name in names | {"wall_heat.csv", "slice_00000.bin"}:
+        (out / name).write_text(name)
+    made = Volume(tmp_path / "volume")
+    entries = [SimpleNamespace(path=str(f.relative_to(made.root)), size=f.stat().st_size, type=SimpleNamespace(name="FILE")) for f in out.iterdir()]
+    monkeypatch.setattr(made, "iterdir", lambda *_, **__: entries)
+    monkeypatch.setattr(app, "volume", made)
+    (made.root / f"x/{remote.HASHES}").write_text("{}")
+    for fields in (False, True):
+        (tmp_path / str(fields)).mkdir()
+        commands._download("x", tmp_path / str(fields), fields)
+        assert {f.name for f in (tmp_path / str(fields) / "out").iterdir()} == {"wall_heat.csv", "slice_00000.bin"} | (names if fields else set())

@@ -172,6 +172,77 @@ void Solver::write_records (Real dt)
     while (m_next_rec <= m_time * (1 + 1e-12)) { m_next_rec += m_rec.dt; }
 }
 
+// Heat going into the can's walls during the last step, on the cells of m_wall_level. After what open_frame writes:
+// int32 n, then for the n cells that hold wall float32 area[n] in m2, float32 flux[n] in W/m2 and int16 i[n], j[n], k[n] from 0 in the box.
+// It covers what can_heat_W in live.csv does, so area times flux adds up to that. n is 0 at the start, with no step to go by.
+void Solver::write_wall_flux (Real dt) const
+{
+    const int out = std::min(m_wall_level, finest_level);
+    auto tube = [&] (int lev) {
+        auto index = [&] (Real x, int d) { return int(std::floor((x - geom[lev].ProbLo(d)) / geom[lev].CellSize(d))); };
+        const Real r = m_rec.r;
+        return Box(IntVect(index(-r, 0), index(-r, 1), index(m_rec.z0, 2)), IntVect(index(r, 0), index(r, 1), index(m_plane_z, 2))) & geom[lev].Domain();
+    };
+    const Box region = tube(out);
+    const std::size_t n = std::size_t(region.numPts());
+    std::vector<Real> total(2 * n, Real(0));
+    if (dt > 0) {
+        auto sums = to_device(total);
+        auto* sum = sums.data();
+        const Eos eos = m_eos;
+        const Real rmin = m_rho_min, pmin = m_p_min;
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            auto const& L = m_lev[lev];
+            const Real h = geom[lev].CellSize(0), face = h * h, power = face * h / dt;
+            // A coarser cell goes whole into the output cell at its middle, so the sum holds.
+            const int fine = lev > out ? 1 << (lev - out) : 1, coarse = lev < out ? 1 << (out - lev) : 1;
+            for (MFIter mfi(L.U); mfi.isValid(); ++mfi) {
+                const Box bx = mfi.validbox() & tube(lev);
+                if (bx.isEmpty() || !L.cut[mfi] || !L.active[mfi]) { continue; }
+                const WallCells rub = wall_cells(lev, mfi, dt);
+                auto const& msk = L.mask[mfi].const_array();
+                auto const& who = L.who[mfi].const_array();
+                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                    if (!msk(i,j,k) || rub.v1(i,j,k) <= 0) { return; }
+                    // Above 0 is the barrel's wall.
+                    if (2 * who(i,j,k) + who(i-1,j,k) + who(i+1,j,k) + who(i,j-1,k) + who(i,j+1,k) + who(i,j,k-1) + who(i,j,k+1) > 0) { return; }
+                    Real u[NCONS], q[NPRIM];
+                    for (int m = 0; m < NCONS; ++m) { u[m] = rub.U(i,j,k,m); }
+                    cons_to_prim(u, q, eos, rmin, pmin);
+                    const Friction f = rub(i, j, k, q);
+                    const Real a = std::sqrt(f.area[0]*f.area[0] + f.area[1]*f.area[1] + f.area[2]*f.area[2]);
+                    if (a <= 0) { return; }
+                    IntVect at = amrex::coarsen(IntVect(i, j, k), fine) * coarse + coarse / 2;
+                    at.min(region.bigEnd());
+                    at.max(region.smallEnd());
+                    const auto cell = region.index(at);
+                    HostDevice::Atomic::Add(&sum[cell], a * face);
+                    HostDevice::Atomic::Add(&sum[n + cell], f.heat * power);
+                });
+            }
+        }
+        Gpu::copy(Gpu::deviceToHost, sums.begin(), sums.end(), total.begin());
+    }
+    std::vector<float> area, flux;
+    std::vector<std::int16_t> place[3];
+    const auto len = amrex::length(region);
+    for (std::size_t c = 0; c < n; ++c) {
+        if (total[c] <= 0) { continue; }
+        area.push_back(float(total[c]));
+        flux.push_back(float(total[n + c] / total[c]));
+        place[0].push_back(std::int16_t(c % len.x));
+        place[1].push_back(std::int16_t(c / len.x % len.y));
+        place[2].push_back(std::int16_t(c / len.x / len.y));
+    }
+    std::string path;
+    std::ofstream f = open_frame("wall", geom[out], region, path);
+    const std::int32_t count = std::int32_t(area.size());
+    f.write(reinterpret_cast<char const*>(&count), sizeof(count));
+    for (auto const* v : {&area, &flux}) { f.write(reinterpret_cast<char const*>(v->data()), std::streamsize(v->size() * 4)); }
+    for (auto const& v : place) { f.write(reinterpret_cast<char const*>(v.data()), std::streamsize(v.size() * 2)); }
+    check_written(f, path);
+}
+
 void Solver::bank_heat ()
 {
     if (!m_rec.on) { return; }

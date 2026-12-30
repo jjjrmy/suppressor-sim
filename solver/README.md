@@ -77,6 +77,8 @@ Results go to the folder in `run.out`:
 | `slice_*.bin` | Mid-plane fields at full resolution, 9 values per cell. The 8th is swirl in m/s, NaN without friction, and the 9th is the share of outside air. Older files have the first 7, or 8 with friction |
 | `field_*.bin` | Velocity and pressure in 3D over the can region, 16-bit |
 | `wide_*.bin` | The same at the same times, over a larger box with coarser cells, for the plume. Only with `field.wide_box` and `field.wide_level` |
+| `gas_*.bin` | The gas in the cells of `field_*.bin` at the same times, in the same layout: temperature (K), propellant gas share, outside air share and density (kg/m³) in place of velocity and pressure. Only with `field.gas=1` |
+| `wall_*.bin` | Heat going into the can's walls at those times, for the cells of level `field.wall_level` that hold wall. Layout below. Only with `field.gas=1`, `record.on=1` and `record.rear` |
 | `surface.bin` | Pressure and velocity on a closed cylinder around the can, every 5 us, for working out sound farther away. Layout: top of `src/Surface.cpp` |
 | `live.csv` | Every 5 us: peak pressure and propellant mass in the can, gas temperature at the exit, force on the can, heat into it, bullet position, outside air in the can behind `record.front` (kg) and its flow forward through that plane (kg/s, minus is rearward). `make_case.py` puts the plane 10 mm behind the front face, and it is `run.plane_z` if not set. What the two are for: [Outside air](../docs/gcsim-format.md#outside-air) |
 | `exit.csv` | Mass, momentum and energy flow through the exit |
@@ -88,11 +90,22 @@ The last five need `record.on=1`. The chambers come from `ssim geometry prep`. H
 
 The log says what set each time step: the place, its cell size, and the step the gas would have allowed without mixing and viscosity.
 
-`tools/slices.py` reads the slice and field formats. `run.slice_dt_late` and `run.slice_switch` write slices less often later in the run. `field.dt`, `field.switch_time` and `field.dt_late` set how often 3D fields are written.
+`make_case.py` sets `field.gas=1` for bullet runs that save 3D fields; `--set field.gas=0` turns it off. Each `gas_*.bin` is as large as its `field_*.bin`.
+
+A `wall_*.bin` file is little-endian and holds, in this order:
+
+- float64 time in s and z of the bullet's base in m; int32 cells along x, y and z of the box; float32 x, y, z of the first cell's corner and the cell size, in m. `field_*.bin` begins with the same 44 bytes
+- int32 `n`, how many cells hold wall. It is 0 at the start of a run, where there is no time step to measure over
+- float32 wall area in m² for each of them, then float32 heat flux in W/m² for each, minus where the wall warms the gas
+- int16 x index of each, then y, then z, counted from 0 in the box
+
+Finer cells are added up, so a flux is an average over the wall in its cell. The bullet and the barrel are left out. Area times flux adds up to `can_heat_W` in `live.csv`, because both cover the same cells: from `record.rear` to `run.plane_z` and out to `record.radius`. `make_case.py` sets that radius half a millimetre inside the can's largest one, so its outer skin can be missing in places.
+
+`tools/slices.py` reads the slice, field, gas and wall formats. `run.slice_dt_late` and `run.slice_switch` write slices less often later in the run. `field.dt`, `field.switch_time` and `field.dt_late` set how often 3D fields are written.
 
 ## Tests
 
-`python3 solver/tests/run_tests.py [name ...]` runs `sod`, `vacuum`, `sphere`, `standing_shock`, `closed_box`, `restart`, `nose_crossing`, `shoulder`, `drop_zones`, `zones`, `piston_mass`, `piston_shock`, `gap`, `gap_friction`, `couette`, `pipe`, `pipe_heat`, `rifling`, `free_piston`, `free_restart`, `records`, `dye` and `outside_air`.
+`python3 solver/tests/run_tests.py [name ...]` runs `sod`, `vacuum`, `sphere`, `standing_shock`, `closed_box`, `restart`, `nose_crossing`, `shoulder`, `drop_zones`, `zones`, `piston_mass`, `piston_shock`, `gap`, `gap_friction`, `couette`, `pipe`, `pipe_heat`, `rifling`, `free_piston`, `free_restart`, `records`, `gas_and_walls`, `dye` and `outside_air`.
 
 `SSIM_SOLVER=<binary>` runs them with another binary than `solver/build/ssim_solver`. Add `SSIM_SINGLE=1` for a single-precision build, which loosens the seven checks that expect rounding in double precision.
 

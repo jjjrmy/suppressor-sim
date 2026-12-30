@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 RUNS = ROOT / "runs"
-FIELDS = ("field_", "wide_")
+FIELDS = ("field_", "wide_", "gas_", "wall_")
 STATES = {"ready": "ready to download", "waiting": "needs a bare run", "unpacked": "couldn't be packed", "stopped": "out of time"}
 
 
@@ -341,7 +341,7 @@ def _download(name: str, folder: Path, fields: bool) -> None:
     for entry in entries:
         file = Path(entry.path).name
         target = folder / "out" / file
-        if not entry.type.name == "FILE" or (not fields and file.startswith(FIELDS)):
+        if not entry.type.name == "FILE" or (not fields and file.startswith(FIELDS) and file.endswith(".bin")):
             continue
         _save(entry, target)
 
