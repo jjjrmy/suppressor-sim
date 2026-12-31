@@ -6,8 +6,9 @@ import pytest
 
 from ssim.ballistics.air import air_ahead
 from ssim.ballistics.data import load_cartridge, load_powder
-from ssim.ballistics.handoff import build
+from ssim.ballistics.handoff import at_velocity, build
 from ssim.ballistics.model import piston_pressure
+from ssim.ballistics.units import FOOT
 from ssim.cli import main
 
 BARREL = 0.4064
@@ -100,3 +101,27 @@ def test_twist_comes_from_the_cartridge_unless_given():
     assert build(*open_load(), BARREL, distance=0.2, twist=0.2)[0]["barrel"]["twist_m_per_turn"] == 0.2
     with pytest.raises(ValueError, match="twist"):
         build(*open_load(), BARREL, distance=0.2, twist=-1.0)
+
+
+def test_default_options_work_for_rimfire(tmp_path):
+    assert main(["ballistics", "handoff", "22-lr", "40-minimag-16in", "--barrel-in", "5", "--out", str(tmp_path)]) == 0
+    document = json.loads((tmp_path / "handoff.json").read_text())
+    assert document["ahead"]["model"] == "ambient" and "charge_scale" not in document["source"]
+
+
+def test_a_measured_velocity_is_matched(tmp_path):
+    options = ["ballistics", "handoff", "22-lr", "40-minimag-16in", "--out", str(tmp_path), "--velocity-fps"]
+    assert main([*options, "1080"]) == 0
+    document = json.loads((tmp_path / "handoff.json").read_text())
+    assert document["motion"]["v_m_per_s"][-1] == pytest.approx(1080 * FOOT, rel=1e-3)
+    assert 0.6 < document["source"]["charge_scale"] < 1
+    assert main([*options, "3000"]) == 2
+
+
+def test_a_velocity_is_matched_when_the_smallest_charge_leaves_the_bullet_stuck():
+    cartridge = load_cartridge("45-acp")
+    load = cartridge.load("230-xtp-ultimate-start")
+    powder = load_powder(load.powder_id)
+    normal = build(cartridge, load, powder, BARREL, ahead="ambient")[1].muzzle_velocity
+    matched = at_velocity(cartridge, load, powder, BARREL, normal * 0.95)
+    assert build(cartridge, matched, powder, BARREL, ahead="ambient")[1].muzzle_velocity == pytest.approx(normal * 0.95, rel=1e-3)

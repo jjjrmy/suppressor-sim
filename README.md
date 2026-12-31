@@ -125,7 +125,7 @@ uv run python solver/tools/make_case.py runs/geometry/my-can solver/runs/my-can.
 SSIM_SOLVER=solver/build-cuda/ssim_solver uv run python solver/tools/run_cases.py solver/runs/my-can.inputs
 ```
 
-The results are the solver's own files in `solver/runs/my-can/`, listed in [solver/README.md](solver/README.md#run). We have only run it on rented GPUs, so expect to work some things out. There is no one-step way to make a `.gcsim` from a run on your own GPU yet.
+The results are the solver's own files in `solver/runs/my-can/`, listed in [solver/README.md](solver/README.md#run). We have only run it on rented GPUs, so expect to work some things out. There is no one-step way to make a `.gcsim` from a run on your own GPU yet. For an Apple silicon Mac there is an experimental Metal build, described in [solver/README.md](solver/README.md).
 
 ### Without a GPU: the instant estimate
 
@@ -134,6 +134,20 @@ Free, and needs no cloud account. It is a rough chamber model, not a 3D run. It 
 ```sh
 uv run ssim geometry plain --out runs/plain    # a made-up can to try it on
 uv run ssim rom runs/plain --cartridge 9mm-luger --load 147-xtp-ultimate-max
+```
+
+If you measured your muzzle velocity, add it with `--velocity-fps 1080`. [docs/rom.md](docs/rom.md) says how far to trust the estimate.
+
+**On Windows,** install what it needs in PowerShell, open a new window, and then run the two commands above in the `suppressor-sim` folder:
+
+```powershell
+winget install Git.Git
+winget install astral-sh.uv
+winget install OpenJS.NodeJS.LTS
+# in a new window
+git clone https://github.com/jjjrmy/suppressor-sim
+cd suppressor-sim
+uv sync
 ```
 
 `uv run ssim --help` lists every command.
@@ -383,7 +397,7 @@ This is from our survey in December 2026, not a benchmark. We didn't run every c
 ### What it cost us
 
 - **More of the code is ours to prove.** OpenFOAM has decades of users. This solver has its own tests and few eyes on it.
-- **No Apple GPU.** AMReX has no Metal support, so runs go to a rented NVIDIA H100.
+- **Apple GPUs are experimental.** Runs normally go to a rented NVIDIA H100. An [experimental build](solver/README.md) runs on Apple silicon through Metal, in single precision and much slower.
 - **It does one job.** The bullet moves only along the bore, and the solver isn't meant for general CFD.
 
 ## What to trust
@@ -393,7 +407,7 @@ This is from our survey in December 2026, not a benchmark. We didn't run every c
 - **Tested:** shock tubes, moving pistons, narrow gaps, pipe friction and heat, and free jets against published measurements. With a similar flux scheme and no turbulence model, bare-muzzle blast peaks came within 15% of OpenFOAM's.
 - **Grid:** the check used two cell sizes. That shows the answer moves little, not that it has settled.
 - **Left out:** bullet tilt and baffle strikes, powder still burning after the hand-off, flash, and most of the air the bullet pushes ahead of it in the barrel.
-- **Loads:** data covers 9mm, .300 BLK, .22 LR, 5.56/.223, .32 ACP, .45 ACP, .40 S&W and 10mm. Only 9mm 147 gr has been run in 3D.
+- **Loads:** data covers 9mm, .300 BLK, .22 LR, 5.56/.223, .32 ACP, .45 ACP, .40 S&W and 10mm.
 
 Every check and known limit is in [solver/VALIDATION.md](solver/VALIDATION.md).
 

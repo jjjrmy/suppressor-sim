@@ -49,6 +49,7 @@ Coupling: **one-way in the bore, two-way after it.** Up to the last `motion` sam
 | `ssim_version` | Version of the `ssim` package |
 | `cartridge_id`, `load_id`, `powder_id` | Ids from the data files |
 | `cartridge_sha256`, `powder_sha256` | Hashes of the data files used |
+| `charge_scale` | Only with `--velocity-fps`: how far the powder charge was scaled to match the measured velocity |
 | `gradient_model` | `"lagrange"` or `"pidduck_kent"` |
 
 ### `barrel`
@@ -125,7 +126,7 @@ The gas profile between the breech face and the bullet base, from the Lagrange o
 
 ### `ahead`
 
-**The precursor is understated at the default 50 mm.** The air ahead starts still, and the solver only builds up the pushed column over the last 50 mm. A real one fills the barrel ahead of the bullet, at 3.5 to 4.5 bar for 9mm. `piston_shock` with a hand-off about 200 mm before the muzzle has it, at a higher run cost.
+**The precursor is understated at the default 50 mm.** The air ahead starts still, and the solver only builds up the pushed column over the last 50 mm. A real one fills the barrel ahead of the bullet, at 3.5 to 4.5 bar for 9mm. `--ahead piston_shock --distance-mm 200` has it, at a higher run cost. The default is `ambient`, because at 50 mm the pushed column has already left the muzzle with most loads.
 
 The air between the bullet nose and the muzzle, including any precursor shock.
 

@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from ssim.ballistics.data import load_cartridge
 from ssim.cli import main
+from ssim.rom import commands
 from ssim.rom.commands import estimate
 from ssim.rom.inputs import can_of
 
@@ -39,7 +41,19 @@ def test_command_line(geometry, tmp_path, capsys):
     assert main(["rom", str(tmp_path), *options]) == 0
     assert "ESTIMATE" in capsys.readouterr().out
     assert main(["rom", str(tmp_path), *options, "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["push"] == estimate(geometry, *SETUP)["push"]
+    assert json.loads(capsys.readouterr().out)["push"] == pytest.approx(estimate(geometry, *SETUP)["push"], abs=0.005)
+
+
+def test_command_line_reads_added_loads_and_a_measured_velocity(geometry, tmp_path, capsys, monkeypatch):
+    (tmp_path / "geometry.json").write_text(json.dumps(geometry))
+    shutil.copytree(ROOT / "data/cartridges", tmp_path / "data/cartridges")
+    file = tmp_path / "data/cartridges/22-lr.yaml"
+    file.write_text(file.read_text().replace("id: 40-minimag-16in", "id: mine"))
+    monkeypatch.setattr(commands, "load_cartridge", lambda name: load_cartridge(name, tmp_path / "data"))
+    rom = ["rom", str(tmp_path), "--cartridge", "22-lr", "--load", "mine", "--velocity-fps", "1080"]
+    assert main(rom) == 0
+    assert "22-lr mine, 16.0 in barrel, 1080 ft/s" in capsys.readouterr().out
+    assert main([*rom, "--handoff", str(ROOT / "data/handoffs/9mm-luger-16in/147-xtp-ultimate-max-50mm")]) == 2
 
 
 def test_errors_are_readable(geometry, tmp_path, capsys):

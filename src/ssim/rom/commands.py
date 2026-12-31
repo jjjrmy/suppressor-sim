@@ -4,10 +4,12 @@ import argparse
 import json
 import shutil
 import subprocess
+import warnings
 from pathlib import Path
 
-from ssim.ballistics.data import cartridge_ids, load_cartridge
-from ssim.ballistics.units import INCH
+from ssim.ballistics.data import cartridge_ids, load_cartridge, load_powder
+from ssim.ballistics.handoff import at_velocity, build
+from ssim.ballistics.units import FOOT, INCH
 from ssim.rom.inputs import can_of, shot_of_handoff
 
 RUNNER = Path(__file__).with_name("cli.mjs")
@@ -18,7 +20,7 @@ def estimate(geometry: dict, cartridge: str, load: str, barrel_in: float, handof
     """The same numbers the app shows: both run the bundled model."""
     node = shutil.which("node")
     if node is None:
-        raise ValueError("the estimate runs in Node.js; install it and try again")
+        raise ValueError("the estimate runs in Node.js; install version 22 or newer from https://nodejs.org and try again")
     can = can_of(geometry) | {k: geometry[k] for k in SHAPE if geometry.get(k) is not None}
     setup = {"can": can, "cartridge": cartridge, "load": load, "barrel_in": barrel_in}
     if handoff:
@@ -34,18 +36,33 @@ def estimate(geometry: dict, cartridge: str, load: str, barrel_in: float, handof
 
 def register(subparsers) -> None:
     p = subparsers.add_parser("rom", help="instant estimate of a can, no 3D run",
-                              description="Estimate chamber pressures, push on the bolt and dB in a moment. Not a simulation result.")
+                              description="Estimate chamber pressures, push on the bolt and dB in a moment. "
+                                          "Not a simulation result. Needs Node.js 22 or newer.")
     p.add_argument("geometry", type=Path, help="folder or geometry.json from `ssim geometry prep`")
     p.add_argument("--cartridge", choices=cartridge_ids(), help="default: the geometry's")
     p.add_argument("--load", help="default: the geometry's")
     p.add_argument("--barrel-in", type=float, help="default: the geometry's barrel length")
-    p.add_argument("--handoff", type=Path, help="folder or handoff.json to use instead of the built-in load table")
+    p.add_argument("--handoff", type=Path, help="folder or handoff.json to use instead of the load's data file")
+    p.add_argument("--velocity-fps", type=float, help="your measured muzzle velocity; the charge is scaled to match it")
     p.add_argument("--json", action="store_true", help="print everything, with the traces")
     p.set_defaults(run=_run)
 
 
 def _open(path: Path, name: str) -> dict:
     return json.loads((path / name if path.is_dir() else path).read_text())
+
+
+def _shoot(cartridge_id: str, load_id: str, barrel: float, velocity_fps: float | None) -> dict:
+    """A hand-off straight from the data files, so added and edited loads count."""
+    cartridge = load_cartridge(cartridge_id)
+    load = cartridge.load(load_id)
+    powder = load_powder(load.powder_id)
+    if velocity_fps:
+        load = at_velocity(cartridge, load, powder, barrel, velocity_fps * FOOT)
+    with warnings.catch_warnings():
+        # Unburnt powder at the hand-off is expected in short barrels.
+        warnings.simplefilter("ignore")
+        return build(cartridge, load, powder, barrel, ahead="ambient")[0]
 
 
 def _run(args) -> int:
@@ -56,14 +73,16 @@ def _run(args) -> int:
     load = source.get("load_id") or args.load or named.get("load")
     if not cartridge or not load:
         raise ValueError("give --cartridge and --load")
-    load_cartridge(cartridge).load(load)
+    if handoff and args.velocity_fps:
+        raise ValueError("--velocity-fps can't change a finished hand-off; give it to `ssim ballistics handoff` instead")
     barrel = args.barrel_in or geometry["barrel_length_mm"] / 1e3 / INCH
-    r = estimate(geometry, cartridge, load, barrel, handoff)
+    r = estimate(geometry, cartridge, load, barrel, handoff or _shoot(cartridge, load, barrel * INCH, args.velocity_fps))
     if args.json:
         print(json.dumps(r, indent=1))
         return 0
 
-    print(f"ESTIMATE, unchecked and not a 3D run: {cartridge} {load}, {barrel:.1f} in barrel")
+    print(f"ESTIMATE, unchecked and not a 3D run: {cartridge} {load}, {barrel:.1f} in barrel, "
+          f"{r['muzzle_velocity_m_per_s'] / FOOT:.0f} ft/s")
     print(f"  peak blast                 {r['blast_dB']:.0f} dB below bare")
     print(f"  push on the bolt           {r['push']:.2f} x bare")
     print("  blowdown time              " + (f"{r['blowdown_ms']:.1f} ms" if r["blowdown_ms"] else "over 5 ms"))

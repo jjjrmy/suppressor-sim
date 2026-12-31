@@ -8,7 +8,15 @@ A fast model of the gas in a can. It answers in 10 to 50 ms with `ssim rom`. **I
 ssim rom <geometry-folder> --load 147-xtp-ultimate-max --cartridge 9mm-luger --barrel-in 16
 ```
 
-`--handoff` uses a hand-off folder instead of the built-in load table, and `--json` prints everything. The command needs Node.js.
+The command reads the loads from [`data/cartridges`](../data/cartridges), so loads you add or change there count straight away. The browser version uses the table in `rom/src/loads.json`, which has to be rebuilt.
+
+| Option | What it does |
+|---|---|
+| `--velocity-fps 1080` | Matches your measured muzzle velocity by scaling the powder charge. Use it with your real barrel length |
+| `--handoff <folder>` | Uses a finished [hand-off](handoff.md) instead of the data files |
+| `--json` | Prints everything |
+
+It needs Node.js 22 or newer. For a 3D run, `ssim ballistics handoff` takes `--velocity-fps` too.
 
 It works on any folder made by `ssim geometry`. GunCAD Bench does not use it.
 
