@@ -32,7 +32,9 @@ After changing the last two, or `data/`, run `uv run ssim contract`.
    uv run python runner/pack.py runner/build/<commit> https://github.com/jjjrmy/suppressor-sim/releases/download/v<version>/gcbench-simulate-solver-<commit>.tar.gz
    ```
 
-5. **Publish** both files from `runner/dist` with `gh release create v<version> --latest=false --target <pushed commit>`. GitHub's latest release must always have a signed list, so a new release only becomes the latest once it has one. The tag must hold the source the files were made from, because the AGPL requires it. Put both SHA-256 hashes in the notes.
+5. **Publish** both files from `runner/dist` with `gh release create v<version> --latest=false --target <pushed commit>`. GitHub's latest release must always have a signed list, so a new release only becomes the latest once it has one. The tag must hold the source the files were made from, because the AGPL requires it. Put both SHA-256 hashes in the notes. Under the files, the notes always say how to use a Mac's own GPU:
+
+   > **On an Apple silicon Mac,** the solver can also run on the Mac's own GPU through Metal. This is experimental, works in single precision, and is built [from source](https://github.com/jjjrmy/suppressor-sim/blob/v<version>/solver/README.md). There is no download for it.
 6. **Check it without a login:** download both files, compare the hashes, and run the installer with `--help`.
 7. **Offer it to Bench's users.** The maintainer's signing step checks the published wheel and the contract, adds the signed `latest.json`, and only then makes the release GitHub's latest. Approval to publish covers this too, unless the contract is newer than Bench supports: Bench needs an update first then. Never mark a release as latest by hand, and never upload an unsigned or edited `latest.json`.
 
