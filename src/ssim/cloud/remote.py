@@ -28,6 +28,7 @@ LIVE_S = 30
 GRACE_S = 900
 STARTED = "started"
 HASHES = "hashes.json"
+UPDATED = "The simulator was updated before it finished. Start it again"
 RESULT = "result.ssim"
 PART = ".part"
 # One small file per run that isn't confirmed on the user's machine yet.
@@ -192,8 +193,8 @@ def _frames(info: dict, scratch: Path) -> subprocess.Popen | None:
     return None
 
 
-def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str]) -> dict:
-    """Run one case from the volume, resuming from its checkpoint when it has one."""
+def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str], solver: str | None = None) -> dict:
+    """Run one case from the volume, resuming from its checkpoint when it has one. `solver` is the commit in use, which only goes on with its own."""
     case, scratch = VOLUME / run_id, SCRATCH / run_id
     saved, out = case / "out", scratch / "out"
     # A container kept warm from an earlier run doesn't see newer uploads.
@@ -208,6 +209,10 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str]) -> dict
         if wall_limit_s < 60:
             note(info, state="stopped", reason="no time left; it can be resumed")
             return {"status": "stopped", "wall_s": 0, "cell_steps_per_s": None, "device": "", "tail": ""}
+    # Modal may start a run again after an update.
+    if solver and solver != info.get("solver_commit") and (_header(saved) or (saved / "checkpoint.old/header").exists()):
+        note(info, state="cancelled", reason=UPDATED)
+        return {"status": "cancelled", "wall_s": 0, "cell_steps_per_s": None, "device": "", "tail": ""}
     note(info, state="running", reason=None, call_id=_call_id())
     shutil.rmtree(scratch, ignore_errors=True)
     shutil.copytree(case, scratch)

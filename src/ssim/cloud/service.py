@@ -244,7 +244,7 @@ def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=No
         return work
 
     def listed(_):
-        found = library.history(ended)
+        found = library.history(ended, about["solver"])
         volume.commit()
         return answer(found)
 
@@ -303,7 +303,7 @@ def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=No
     def resumed(run_id, told):
         run = library.need(run_id)
         if library.solver_of(run_id) != about["solver"]:
-            raise ValueError("The simulator was updated since this run started, so it can't go on. Start it again")
+            raise ValueError(remote.UPDATED)
         hours, most = told.get("hours"), site.max_hours((site.record(run_id) or {}).get("port_mm"))
         if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not site.MIN_HOURS <= hours <= most:
             raise ValueError(f"hours must be from {site.MIN_HOURS} to {most}")

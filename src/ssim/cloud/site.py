@@ -174,7 +174,7 @@ def begin(run_id: str, setup: dict, solver: str, launch, stop) -> None:
             options = _cases(setup, work, stl, own)
             inputs = case.prepare(work / "can", work / "cases/can", [*options, *(["--port-mm", str(port)] if port < 1 else [])], SETTINGS, True)
             finer = case.port_cells(inputs) is not None
-            pair, gpu = pair_key(work / "cases/can", solver), mine["gpu"]
+            pair, gpu = pair_key(work / "cases/can", SOLVER_VERSION), mine["gpu"]
             alone, (can_h, bare_h) = _has_bare(pair), (setup["hours"], BARE_HOURS)
             if setup.get("max_usd"):
                 can_h, bare_h = within(setup["max_usd"], gpu.lower(), not alone, max_hours(port))
@@ -224,7 +224,7 @@ def begin(run_id: str, setup: dict, solver: str, launch, stop) -> None:
         remote._commit()
 
 
-def estimate_of(setup: dict, stl: bytes, adapter: bytes, solver: str) -> dict:
+def estimate_of(setup: dict, stl: bytes, adapter: bytes) -> dict:
     """What a run with this setup would take with each size of port cells. Starts nothing and keeps nothing."""
     from ssim.cloud import estimate
     from ssim.cloud.pairing import pair_key
@@ -237,7 +237,7 @@ def estimate_of(setup: dict, stl: bytes, adapter: bytes, solver: str) -> dict:
         options = _cases(setup, work, work / "can.stl", work / "adapter.stl" if adapter else None)
         found = estimate.table(work / "can", options, SETTINGS, gpu)
         bare = estimate.describe(1, estimate.of_case(work / "cases/bare", gpu), gpu)
-        needed = not _has_bare(pair_key(work / "cases/bare", solver))
+        needed = not _has_bare(pair_key(work / "cases/bare", SOLVER_VERSION))
     has_ports = bool(found["ports"])
     for row in found["values"]:
         hours = setup.get("hours")

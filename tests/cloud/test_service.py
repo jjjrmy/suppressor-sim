@@ -40,7 +40,7 @@ def modal(tmp_path, monkeypatch):
 
     client = TestClient(service.api(Volume(), KEY, lambda *a: calls["prepared"].append(a), launch,
                                 lambda call: calls["dead"].get(call), calls["stopped"].append,
-                                {"contract": 1, "solver": "abc123"}, lambda *a: site.estimate_of(*a, "abc123")), headers=AUTH)
+                                {"contract": 1, "solver": "abc123"}, site.estimate_of), headers=AUTH)
     calls["begin"] = lambda: site.begin(*calls["prepared"][-1], "abc123", launch, calls["stopped"].append)
     return client, tmp_path, calls
 
@@ -176,6 +176,25 @@ def test_a_bad_estimate_is_refused(modal):
     assert priced(client, port_mm=0.3).status_code == 400
     assert client.post("/library/estimate", content=json.dumps({"setup": SETUP}).encode() + b"\n" + stl(), headers={"authorization": "Bearer no"}).status_code == 401
     assert priced(client, can=lambda: b"x" * 200).status_code == 400
+
+
+def test_a_bare_run_from_before_an_update_is_reused_unless_figures_changed(modal):
+    client, root, calls = modal
+    begin(modal)
+    path = root / calls["launched"][0][0] / "run.json"
+    info = json.loads(path.read_text()) | {"status": "done", "solver_commit": "before", "pair": "made another way"}
+    path.write_text(json.dumps(info))
+    # A load added to the cartridge's file changes its hash, not the shot.
+    shot = path.parent / "handoff/handoff.json"
+    document = json.loads(shot.read_text())
+    document["source"]["cartridge_sha256"] = "another"
+    shot.write_text(json.dumps(document))
+    begin(modal)
+    assert len(calls["launched"]) == 3
+    path.write_text(json.dumps(info | {"solver_version": info["solver_version"] - 1}))
+    (root / calls["launched"][0][0]).rename(root / "old")
+    begin(modal)
+    assert [c[0].split("-")[0] for c in calls["launched"][3:]] == ["bare", "my"]
 
 
 def test_a_bare_run_from_the_command_line_is_reused(modal):

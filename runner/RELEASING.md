@@ -40,4 +40,6 @@ After changing the last two, or `data/`, run `uv run ssim contract`.
 
 **Never replace a file in a published release.** Its hash is pinned in the installer and in Bench. Make a new version instead. `latest.json` is the only file added after publishing.
 
-A stopped run can't be resumed once the solver's commit changes. Say so in the notes when it does.
+**Keep saved runs working.** A new solver commit with the same `SOLVER_VERSION` goes on using people's saved bare runs. Raise `SOLVER_VERSION` only when figures change, and say in the notes that bare runs have to be done again.
+
+A stopped run never goes on with another solver, so an update that changes the solver's commit cancels it. Say so in the notes.

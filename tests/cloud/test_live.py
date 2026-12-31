@@ -66,7 +66,7 @@ def case(tmp_path, geometry, monkeypatch):
     (folder / "case.inputs").write_text("bullet.handoff = handoff/handoff.json\n")
     (folder / "handoff/handoff.json").write_text("{}")
     started = library.datetime.now(library.timezone.utc).isoformat()
-    (folder / "run.json").write_text(json.dumps({"run_id": RUN, "name": folder.name, "gpu": "H100", "started": started, "mode": "bullet"}))
+    (folder / "run.json").write_text(json.dumps({"run_id": RUN, "name": folder.name, "gpu": "H100", "started": started, "mode": "bullet", "solver_commit": "abc"}))
     facts = {"name": "can", "gpu": "H100", "setup": {"cal": "9mm", "load": "147 gr subsonic", "barrel": 16, "thread": "1/2x28", "mount": "Direct thread", "built_in": True}}
     library.add(RUN, {"facts": facts, "app": {}}, b"STL", b"")
     site.put({"run_id": RUN, "name": folder.name, "gpu": "H100", "site": True, "started": started}, state="queued")
@@ -75,7 +75,7 @@ def case(tmp_path, geometry, monkeypatch):
 
 @pytest.fixture
 def client(case):
-    return TestClient(service.api(remote._volume(), KEY, None, None, lambda call: None, lambda call: None, {}), headers={"authorization": f"Bearer {KEY}"})
+    return TestClient(service.api(remote._volume(), KEY, None, None, lambda call: None, lambda call: None, {"solver": "abc"}), headers={"authorization": f"Bearer {KEY}"})
 
 
 def feed(case, numbers):

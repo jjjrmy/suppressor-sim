@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from ssim import solver_version
 from ssim.results.pack import FRONT, TRACE_END_MS
 from ssim.results.run import Run, check_pair
 
@@ -28,26 +29,30 @@ def _long_enough(run: Run) -> bool:
     return (run.probes["t_s"][-1] - run.exit_time) * 1e3 >= TRACE_END_MS * (1 - 1e-6)
 
 
-def pair_key(case_dir: Path, solver: str) -> str:
-    """The same for a can run and the bare run it can be compared with: shot, length, grid outside the can, physics and solver."""
+def pair_key(case_dir: Path, version: int) -> str:
+    """The same for a can run and the bare run it can be compared with: shot, length, grid outside the can, physics and solver version.
+
+    It leaves out the solver's commit and the hashes of the data files. Both can change without changing a figure, and every
+    saved bare run would have to be paid for again.
+    """
     run = Run(case_dir, has_results=False)
     physics = {k: v for k, v in run.inputs.items() if k.startswith(("turb.", "wall.", "gas.")) or k == "run.stop_time"}
-    same = [_conditions(run), physics, run.handoff, solver]
+    source = {k: v for k, v in run.handoff.get("source", {}).items() if k != "ssim_version" and not k.endswith("_sha256")}
+    same = [_conditions(run), physics, run.handoff | {"source": source}, version]
     return hashlib.sha256(json.dumps(same, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def pair_of(run_dir: Path) -> str | None:
-    """A run's key. Runs from the command line don't store one, so theirs is worked out."""
-    info = json.loads((run_dir / "run.json").read_text())
+    """A run's key, worked out from its files. The one it stored may be from before the key was made like this."""
     try:
-        return info.get("pair") or pair_key(run_dir, info.get("solver_commit"))
+        return pair_key(run_dir, solver_version(json.loads((run_dir / "run.json").read_text())))
     except (KeyError, ValueError, FileNotFoundError):
         return None
 
 
 def matching_bare(can: Run, runs: Path) -> Run | None:
     """The newest finished bare run with the same load, barrel and grid. One with the can's front probe wins, then the same solver."""
-    found, pair = [], can.info.get("pair")
+    found, pair = [], pair_of(can.path) if can.info.get("pair") else None
     for path in runs.glob("*/run.json"):
         if (path.parent / "geometry/can.stl").exists() or json.loads(path.read_text()).get("status") != "done":
             continue

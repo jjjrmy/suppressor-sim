@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -102,6 +103,18 @@ def test_total_takes_the_higher_figure(tmp_path, monkeypatch):
     assert spend.total(ledger) == pytest.approx(50 + here)
     monkeypatch.setattr(spend, "metered", lambda: 1 / 0)
     assert spend.total(ledger) == here
+
+
+def test_a_restarted_run_never_goes_on_with_another_solver(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote, "VOLUME", tmp_path)
+    monkeypatch.setattr(remote, "_volume", lambda: SimpleNamespace(reload=lambda: None, commit=lambda: None))
+    (tmp_path / "a/out/checkpoint").mkdir(parents=True)
+    (tmp_path / "a/out/checkpoint/header").write_text("1")
+    started = datetime.now(timezone.utc).isoformat()
+    (tmp_path / "a/run.json").write_text(json.dumps({"run_id": "x", "name": "a", "gpu": "H100", "started": started, "solver_commit": "old"}))
+    assert remote.solve("a", False, 3600, [], "new")["status"] == "cancelled"
+    told = json.loads((tmp_path / remote.PENDING / "x.json").read_text())
+    assert told["state"] == "cancelled" and told["reason"] == remote.UPDATED
 
 
 def test_restarted_run_gets_only_the_time_left(tmp_path, monkeypatch):

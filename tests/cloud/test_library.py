@@ -188,11 +188,9 @@ def test_cancelled_failed_stopped_and_lost(modal):
     run_id = start(client).json()["id"]
     site.put(site.record(run_id), state="stopped", reason="ran out of time")
     (root / site.record(run_id)["name"]).mkdir()
-    (root / site.record(run_id)["name"] / "run.json").write_text('{"solver_commit": "old"}')
+    (root / site.record(run_id)["name"] / "run.json").write_text('{"solver_commit": "abc"}')
     assert only(client)["state"] == "stopped"
     assert client.post(f"/library/{run_id}/resume", json={"hours": 9}).status_code == 400
-    assert "updated" in client.post(f"/library/{run_id}/resume", json={"hours": 1}).json()["error"]
-    (root / site.record(run_id)["name"] / "run.json").write_text('{"solver_commit": "abc"}')
     assert client.post(f"/library/{run_id}/resume", json={"hours": 1}).status_code == 200 and calls["launched"] and only(client)["state"] == "queued"
     calls["dead"]["again"] = "OutOfMemory: too big"
     assert only(client)["state"] == "failed" and "OutOfMemory" in only(client)["reason"]
@@ -203,6 +201,18 @@ def test_cancelled_failed_stopped_and_lost(modal):
     assert only(client)["state"] == "preparing"
     library.put(library.get(run_id), started="2026-01-01T00:00:00+00:00")
     assert only(client)["reason"] == "Modal has no record of this run"
+
+
+def test_an_update_cancels_a_stopped_run(modal):
+    client, root, calls = modal
+    run_id = start(client).json()["id"]
+    site.put(site.record(run_id), state="stopped", reason="ran out of time")
+    case = root / site.record(run_id)["name"]
+    case.mkdir()
+    (case / "run.json").write_text('{"solver_commit": "old"}')
+    assert client.post(f"/library/{run_id}/resume", json={"hours": 1}).json()["error"] == remote.UPDATED and not calls["launched"]
+    assert only(client)["state"] == "cancelled" and only(client)["reason"] == remote.UPDATED
+    assert site.record(run_id) is None and not case.exists()
 
 
 @pytest.mark.parametrize("change", [{"hours": 99}, {"cal": "50 cal"}, {"mount": "../x"}])

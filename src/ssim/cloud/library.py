@@ -263,7 +263,7 @@ def _started_with(run_id: str) -> dict:
 
 
 def solver_of(run_id: str) -> str | None:
-    """The solver commit a run started with. Another one can't read its checkpoint."""
+    """The solver commit a run started with. Another one doesn't go on with it."""
     return _started_with(run_id).get("solver_commit")
 
 
@@ -307,13 +307,15 @@ def _age(run: dict) -> float:
     return (datetime.now(timezone.utc) - datetime.fromisoformat(run["started"])).total_seconds()
 
 
-def sync(ended) -> None:
-    """Brings the history up to date with what the runs themselves have noted"""
+def sync(ended, solver: str) -> None:
+    """Brings the history up to date with what the runs themselves have noted. `solver` is the commit in use now."""
     pending = {r["run_id"]: r for r in site.listing(ended) if not r.get("for")}
     for run_id, now in pending.items():
         run = get(run_id)
         if run is None or run["state"] not in (*GOING, "stopped"):
             continue
+        if now["state"] == "stopped" and solver_of(run_id) != solver:
+            now |= {"state": "cancelled", "reason": remote.UPDATED}
         state = now["state"]
         if state == "ready":
             _collect(run, now)
@@ -335,8 +337,8 @@ def _all() -> list[dict]:
     return [json.loads(f.read_text()) for f in _root().glob(f"*/{RECORD}")]
 
 
-def history(ended) -> dict:
-    sync(ended)
+def history(ended, solver: str) -> dict:
+    sync(ended, solver)
     known = [run if "solver_version" in run else _dated(run) for run in _all()]
     runs = [run | {"watchable": run["state"] in GOING and (folder(run["id"]) / SETUP).exists()} | _span(run) for run in known]
     return {"runs": sorted(runs, key=lambda r: datetime.fromisoformat(r["started"]), reverse=True), "readings": _readings(), "modal": {"connected": True}}

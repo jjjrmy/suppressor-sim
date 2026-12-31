@@ -61,7 +61,7 @@ _common = {"volumes": {str(remote.VOLUME): modal.Volume.from_name(NAME, create_i
 
 @app.function(image=_full, memory=MEMORY_GIB * 1024, timeout=3600, scaledown_window=2, **_common)
 def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str]) -> dict:
-    return remote.solve(run_id, gpu, wall_limit_s, extra)
+    return remote.solve(run_id, gpu, wall_limit_s, extra, about()["solver"])
 
 
 # One at a time, so two runs of the same shot don't each start a bare run.
@@ -76,7 +76,7 @@ def prepare(run_id: str, setup: dict) -> None:
 def estimate(setup: dict, stl: bytes, adapter: bytes) -> dict:
     remote._volume().reload()
     try:
-        return site.estimate_of(setup, stl, adapter, about()["solver"])
+        return site.estimate_of(setup, stl, adapter)
     except ValueError as error:
         return {"error": str(error)}
 

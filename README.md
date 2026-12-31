@@ -275,7 +275,7 @@ Each run in `GET /library` has a `state`:
 |---|---|
 | `preparing`, `queued`, `running`, `waiting`, `packing`, `ready` | Under way. `live` can have `t_ms` of `stop_ms` simulated, and `cost_usd` so far, and `frames` says how much of the [flow](docs/live-frames.md) can be drawn already |
 | `saved` | Done, and its file can be downloaded. `dB` is the headline figure |
-| `stopped` | Ran out of time. It can be resumed until the simulator gets a new solver |
+| `stopped` | Ran out of time. It can be resumed. An update with a new solver cancels it |
 | `failed`, `cancelled` | Ended. `reason` says why |
 
 A run's `solver_version` is the solver it was made with. For a saved run it is the older of the can's and the bare run's. When it is lower than the one in `GET /version`, running the same setup again can give different figures. Neither field is there on an older simulator, or on a run that ended before its version was kept.
