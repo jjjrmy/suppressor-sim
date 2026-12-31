@@ -1,0 +1,6 @@
+Package {
+    name: "smoke"
+    entry: "smoke.main"
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    ffi: Ffi {}
+}

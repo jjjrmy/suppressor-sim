@@ -1,0 +1,44 @@
+namespace heat
+
+priv fn arg_u64(at: u64) -> u64 needs { std.sys.Env } fails { std.Malformed, std.Overflow } { std.num.parse_u64(std.os.args()[at])? }
+
+/// heat N STEPS_PER_BATCH BATCHES SIN_TABLE OUT|-
+pub fn main() fails { std.gpu.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let n = arg_u64(0)?
+        let per = arg_u64(1)?
+        let batches = arg_u64(2)?
+        let args = std.os.args()
+        let raw = std.sys.Fs.read(args[3])?
+        let s: Vec<f64> = Vec.with_capacity(n)
+        for i in 0..n { s.push(std.f64.from_bits(std.bytes.load_u64_le(raw.view_of(), i * 8))) }
+        let host: Vec<f64> = Vec.with_capacity(n * n * n)
+        for k in 0..n { for j in 0..n { for i in 0..n { host.push(s[i] * s[j] * s[k]) } } }
+        let d = std.gpu.open()?
+        let a = d.upload<f64>(host.view_of())?
+        let b = d.upload<f64>(host.view_of())?
+        let g = std.gpu.Launch {
+            grid: ((n + 31) / 32).to_u32(), grid_y: ((n + 7) / 8).to_u32(), grid_z: n.to_u32(),
+            block: 32, block_y: 8,
+        }
+        for batch in 0..batches {
+            d.sync()?
+            let t0 = std.sys.Clock.now()
+            for _s in 0..per {
+                heat_step.launch(a, b, n.to_u32(), 0.1, g)?
+                let t = a
+                a = b
+                b = t
+            }
+            d.sync()?
+            let dt = std.sys.Clock.now() - t0
+            std.sys.Stdio.write_out("batch $batch ms_per_step ${dt.to_f64() / 1.0e6 / per.to_f64()}\n")?
+        }
+        if args[4] != "-" {
+            let r = d.download<f64>(a)?
+            let out: Vec<u8> = Vec.with_capacity(r.len() * 8)
+            for v in r { out.push_u64_le(v.to_bits()) }
+            std.sys.Fs.write(args[4], out)?
+        }
+    }
+}

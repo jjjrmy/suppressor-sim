@@ -1,0 +1,6 @@
+Package {
+    name: "heat"
+    entry: "heat.main"
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    ffi: Ffi {}
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "euler"
+    entry: "euler.main"
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    ffi: Ffi {}
+}

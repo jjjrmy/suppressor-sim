@@ -1,0 +1,31 @@
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function 'saxpy' for 'sm_90a'
+ptxas info    : Function properties for saxpy
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers
+ptxas info    : Compile time = 4.877 ms
+ptxas info    : Compiling entry function 'devmath' for 'sm_90a'
+ptxas info    : Function properties for devmath
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers
+ptxas info    : Compile time = 8.000 ms
+ptxas info    : Compiling entry function 'atomics' for 'sm_90a'
+ptxas info    : Function properties for atomics
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers
+ptxas info    : Compile time = 1.586 ms
+ptxas info    : Compiling entry function 'overflow_trap' for 'sm_90a'
+ptxas info    : Function properties for overflow_trap
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers
+ptxas info    : Compile time = 2.840 ms
+ptxas info    : Compiling entry function 'block_sum' for 'sm_90a'
+ptxas info    : Function properties for block_sum
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 1 barriers
+ptxas info    : Compile time = 9.539 ms
+ptxas info    : Compiling entry function 'overflow_default' for 'sm_90a'
+ptxas info    : Function properties for overflow_default
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 8 registers, used 0 barriers
+ptxas info    : Compile time = 2.150 ms

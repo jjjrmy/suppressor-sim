@@ -1,0 +1,46 @@
+namespace euler
+
+priv fn arg_u64(at: u64) -> u64 needs { std.sys.Env } fails { std.Malformed, std.Overflow } { std.num.parse_u64(std.os.args()[at])? }
+
+/// euler NX NY NZ KIND DTDX STEPS_PER_BATCH BATCHES OUT|-
+pub fn main() fails { std.gpu.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let nx = arg_u64(0)?.to_u32()
+        let ny = arg_u64(1)?.to_u32()
+        let nz = arg_u64(2)?.to_u32()
+        let kind = arg_u64(3)?.to_u32()
+        let dtdx = std.num.parse_f64(args[4])?
+        let per = arg_u64(5)?
+        let batches = arg_u64(6)?
+        let n = 5 * nx.to_u64() * ny.to_u64() * nz.to_u64()
+        let d = std.gpu.open()?
+        let q0 = d.alloc<f64>(n)?
+        let q1 = d.alloc<f64>(n)?
+        let g = std.gpu.Launch {
+            grid: (nx + 31) / 32, grid_y: (ny + 7) / 8, grid_z: nz, block: 32, block_y: 8,
+        }
+        euler_init.launch(q0, nx, ny, nz, kind, g)?
+        let q2 = d.alloc<f64>(n)?
+        for batch in 0..batches {
+            d.sync()?
+            let t0 = std.sys.Clock.now()
+            for _s in 0..per {
+                euler_stage.launch(q0, q0, q1, nx, ny, nz, dtdx, 0.0, 1.0, g)?
+                euler_stage.launch(q0, q1, q2, nx, ny, nz, dtdx, 0.5, 0.5, g)?
+                let t = q0
+                q0 = q2
+                q2 = t
+            }
+            d.sync()?
+            let dt = std.sys.Clock.now() - t0
+            std.sys.Stdio.write_out("batch $batch ms_per_step ${dt.to_f64() / 1.0e6 / per.to_f64()}\n")?
+        }
+        if args[7] != "-" {
+            let r = d.download<f64>(q0)?
+            let out: Vec<u8> = Vec.with_capacity(r.len() * 8)
+            for v in r { out.push_u64_le(v.to_bits()) }
+            std.sys.Fs.write(args[7], out)?
+        }
+    }
+}

@@ -1,0 +1,129 @@
+/// Smoke and feature checks: saxpy, device math, shared memory + barrier, atomics, trap on overflow.
+namespace smoke
+
+@ptx(memory)
+priv fn atomic_add_f64(addr: u64, v: f64) -> f64 = "atom.global.add.f64 $0, [$addr], $v;"
+
+@ptx(memory)
+priv fn atomic_max_u64(addr: u64, v: u64) -> u64 = "atom.global.max.u64 $0, [$addr], $v;"
+
+@kernel
+pub fn saxpy(a: f64, x: std.gpu.Ptr<f64>, y: std.gpu.Ptr<f64>, n: u32) {
+    let i = std.gpu.global_id_x()
+    if i < n { y[i.to_u64()] = a * x[i.to_u64()] + y[i.to_u64()] }
+}
+
+@kernel
+pub fn devmath(x: std.gpu.Ptr<f64>, y: std.gpu.Ptr<f64>, n: u32) {
+    let i = std.gpu.global_id_x()
+    if i < n {
+        let v = x[i.to_u64()]
+        y[i.to_u64()] = std.f64.fma(v.sqrt(), v.sqrt(), (-v).abs())
+    }
+}
+
+/// Each block copies 256 values to shared memory, syncs, then thread 0 sums them.
+@kernel
+pub fn block_sum(x: std.gpu.Ptr<f64>, out: std.gpu.Ptr<f64>) {
+    let s = std.gpu.Smem<f64> { addr: std.gpu.smem_base() }
+    let t = std.gpu.tid_x().to_u64()
+    let b = std.gpu.bid_x().to_u64()
+    s[t] = x[b * 256 + t]
+    std.gpu.sync()
+    if t == 0 {
+        let acc = 0.0
+        for k in 0..256 { acc += s[k] }
+        out[b] = acc
+    }
+}
+
+/// Global sum and max: every thread writes the same two addresses.
+@kernel
+pub fn atomics(x: std.gpu.Ptr<f64>, sum: std.gpu.Ptr<f64>, top: std.gpu.Ptr<u64>, n: u32) {
+    let i = std.gpu.global_id_x()
+    if i < n {
+        let v = x[i.to_u64()]
+        let _ = atomic_add_f64(sum.addr, v)
+        let _ = atomic_max_u64(top.addr, v.to_bits())
+    }
+}
+
+@kernel
+pub fn overflow_default(out: std.gpu.Ptr<u32>, n: u32) {
+    let i = std.gpu.global_id_x()
+    out[i.to_u64()] = n + i
+}
+
+@overflow(trap)
+@kernel
+pub fn overflow_trap(out: std.gpu.Ptr<u32>, n: u32) {
+    let i = std.gpu.global_id_x()
+    out[i.to_u64()] = n + i
+}
+
+pub fn main() fails { std.gpu.Error, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let d = std.gpu.open()?
+        std.sys.Stdio.write_out("device ${d.name()} arch ${d.arch()}\n")?
+        let n: u64 = 1048576
+        let xs: Vec<f64> = Vec.with_capacity(n)
+        let ys: Vec<f64> = Vec.with_capacity(n)
+        for i in 0..n {
+            xs.push((i % 1000).to_f64())
+            ys.push(1.0)
+        }
+        let x = d.upload<f64>(xs.view_of())?
+        let y = d.upload<f64>(ys.view_of())?
+        let blocks: u32 = 4096
+
+        saxpy.launch(3.0, x, y, n.to_u32(), std.gpu.Launch { grid: blocks })?
+        d.sync()?
+        let r = d.download<f64>(y)?
+        let bad: u64 = 0
+        for i in 0..n { if r[i] != 3.0 * xs[i] + 1.0 { bad += 1 } }
+        std.sys.Stdio.write_out("saxpy bad=$bad\n")?
+
+        devmath.launch(x, y, n.to_u32(), std.gpu.Launch { grid: blocks })?
+        d.sync()?
+        let r2 = d.download<f64>(y)?
+        bad = 0
+        for i in 0..n { if (r2[i] - 2.0 * xs[i]).abs() > 1.0e-12 * xs[i] { bad += 1 } }
+        std.sys.Stdio.write_out("devmath sqrt/abs/fma bad=$bad\n")?
+
+        let sums = d.alloc<f64>(blocks.to_u64())?
+        block_sum.launch(x, sums, std.gpu.Launch { grid: blocks, smem: 2048 })?
+        d.sync()?
+        let r3 = d.download<f64>(sums)?
+        bad = 0
+        for b in 0..blocks.to_u64() {
+            let want = 0.0
+            for k in 0..256 { want += xs[b * 256 + k] }
+            if r3[b] != want { bad += 1 }
+        }
+        std.sys.Stdio.write_out("shared-memory block sum bad=$bad\n")?
+
+        let total = d.alloc<f64>(1)?
+        let top = d.alloc<u64>(1)?
+        d.zero(total)?
+        d.zero(top)?
+        atomics.launch(x, total, top, n.to_u32(), std.gpu.Launch { grid: blocks })?
+        d.sync()?
+        let want = 0.0
+        for v in xs { want += v }
+        let got = d.download<f64>(total)?
+        let gmax = d.download<u64>(top)?
+        std.sys.Stdio.write_out("atomic sum got=${got[0]} want=$want max=${std.f64.from_bits(gmax[0])}\n")?
+
+        let ov = d.alloc<u32>(256)?
+        overflow_default.launch(ov, 4294967290, std.gpu.Launch { grid: 1 })?
+        d.sync()?
+        let wrapped = d.download<u32>(ov)?
+        std.sys.Stdio.write_out("default kernel integer overflow: no trap, out[10]=${wrapped[10]} (wrapped)\n")?
+        let msg = try {
+            overflow_trap.launch(ov, 4294967290, std.gpu.Launch { grid: 1 })?
+            d.sync()?
+            "no trap"
+        } catch { e => std.gpu.Error.message(e) }
+        std.sys.Stdio.write_out("@overflow(trap) kernel: $msg\n")?
+    }
+}

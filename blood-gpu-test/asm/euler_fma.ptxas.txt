@@ -1,0 +1,11 @@
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function 'euler_init' for 'sm_90a'
+ptxas info    : Function properties for euler_init
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers
+ptxas info    : Compile time = 22.360 ms
+ptxas info    : Compiling entry function 'euler_stage' for 'sm_90a'
+ptxas info    : Function properties for euler_stage
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 148 registers, used 0 barriers
+ptxas info    : Compile time = 206.339 ms

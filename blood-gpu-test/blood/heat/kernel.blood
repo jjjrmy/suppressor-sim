@@ -1,0 +1,17 @@
+/// 3D heat, 7-point stencil. u[i + n*(j + n*k)], boundary cells never written.
+namespace heat
+
+//WRAP
+@kernel
+pub fn heat_step(u: std.gpu.Ptr<f64>, w: std.gpu.Ptr<f64>, n: u32, r: f64) {
+    let i = std.gpu.global_id_x()
+    let j = std.gpu.global_id_y()
+    let k = std.gpu.global_id_z()
+    if i == 0 || j == 0 || k == 0 || i + 1 >= n || j + 1 >= n || k + 1 >= n { return }
+    let sy = n.to_u64()
+    let sz = sy * sy
+    let c = i.to_u64() + sy * j.to_u64() + sz * k.to_u64()
+    let u0 = u[c]
+    let sum = (u[c - 1] + u[c + 1]) + (u[c - sy] + u[c + sy]) + (u[c - sz] + u[c + sz])
+    w[c] = u0 + r * (sum - 6.0 * u0)
+}

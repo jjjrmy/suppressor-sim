@@ -1,0 +1,214 @@
+/// 3D compressible Euler: MUSCL (van Leer) + HLLC, one kernel that does all six faces of a cell.
+/// Conserved variables, structure of arrays: q[v*nc + i + nx*(j + ny*k)], v = rho, mx, my, mz, E.
+/// Outflow boundaries by clamping indices. Stage result: out = a*q0 + b*(qi + dt*L(qi)).
+namespace euler
+
+@derive(Copy)
+pub struct Prim { pub r: f64, pub u: f64, pub v: f64, pub w: f64, pub p: f64 }
+
+@derive(Copy)
+pub struct Flux { pub m: f64, pub x: f64, pub y: f64, pub z: f64, pub e: f64 }
+
+//WRAP
+@device
+@inline
+priv fn rd(q: std.gpu.Ptr<f64>, i: u64, len: u64) -> f64 {
+    //BOUNDS assert i < len
+    q[i]
+}
+
+//WRAP
+@device
+@inline
+priv fn load(q: std.gpu.Ptr<f64>, nc: u64, c: u64) -> Prim {
+    let len = 5 * nc
+    let r = rd(q, c, len)
+    let mx = rd(q, nc + c, len)
+    let my = rd(q, 2 * nc + c, len)
+    let mz = rd(q, 3 * nc + c, len)
+    let e = rd(q, 4 * nc + c, len)
+    let ir = 1.0 / r
+    let u = mx * ir
+    let v = my * ir
+    let w = mz * ir
+    Prim { r, u, v, w, p: 0.4 * (e - 0.5 * (mx * u + my * v + mz * w)) }
+}
+
+//KEEP /// A register move with an unknown side effect, so LLVM cannot run the branch it sits in unconditionally.
+//KEEP @ptx
+//KEEP priv fn keep(x: f64) -> f64 = "mov.f64 $0, $x;"
+
+/// Half of the van Leer limited slope.
+@device
+@inline
+priv fn half(a: f64, b: f64) -> f64 {
+    let ab = a * b
+    if ab > 0.0 { ab / (a + b) } else { 0.0 } //PLAIN
+    //KEEP if ab > 0.0 { ab / keep(a + b) } else { 0.0 }
+    //GUARD let ok = ab > 0.0
+    //GUARD let num = if ok { ab } else { 0.0 }
+    //GUARD let den = if ok { a + b } else { 1.0 }
+    //GUARD num / den
+}
+
+@device
+@inline
+priv fn hi_side(m: Prim, c: Prim, p: Prim) -> Prim {
+    Prim {
+        r: c.r + half(c.r - m.r, p.r - c.r),
+        u: c.u + half(c.u - m.u, p.u - c.u),
+        v: c.v + half(c.v - m.v, p.v - c.v),
+        w: c.w + half(c.w - m.w, p.w - c.w),
+        p: c.p + half(c.p - m.p, p.p - c.p),
+    }
+}
+
+@device
+@inline
+priv fn lo_side(m: Prim, c: Prim, p: Prim) -> Prim {
+    Prim {
+        r: c.r - half(c.r - m.r, p.r - c.r),
+        u: c.u - half(c.u - m.u, p.u - c.u),
+        v: c.v - half(c.v - m.v, p.v - c.v),
+        w: c.w - half(c.w - m.w, p.w - c.w),
+        p: c.p - half(c.p - m.p, p.p - c.p),
+    }
+}
+
+@device
+@inline
+priv fn lesser(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+
+@device
+@inline
+priv fn larger(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+/// HLLC flux; `u` is the velocity normal to the face.
+@device
+@inline
+priv fn hllc(l: Prim, r: Prim) -> Flux {
+    let cl = (1.4 * l.p / l.r).sqrt()
+    let cr = (1.4 * r.p / r.r).sqrt()
+    let sl = lesser(l.u - cl, r.u - cr)
+    let sr = larger(l.u + cl, r.u + cr)
+    let ml = l.r * (sl - l.u)
+    let mr = r.r * (sr - r.u)
+    let sm = (r.p - l.p + ml * l.u - mr * r.u) / (ml - mr)
+    let left = sm >= 0.0
+    let q = if left { l } else { r }
+    let sk = if left { sl } else { sr }
+    let mk = if left { ml } else { mr }
+    let s = if left { lesser(sl, 0.0) } else { larger(sr, 0.0) }
+    let e = q.p * 2.5 + 0.5 * q.r * (q.u * q.u + q.v * q.v + q.w * q.w)
+    let d = mk / (sk - sm)
+    let es = d * (e / q.r + (sm - q.u) * (sm + q.p / mk))
+    let f = q.r * q.u
+    Flux {
+        m: f + s * (d - q.r),
+        x: f * q.u + q.p + s * (d * sm - q.r * q.u),
+        y: f * q.v + s * (d * q.v - q.r * q.v),
+        z: f * q.w + s * (d * q.w - q.r * q.w),
+        e: (e + q.p) * q.u + s * (es - e),
+    }
+}
+
+/// Difference of the two face fluxes of cell `c` along one line of five cells.
+@device
+@inline
+priv fn line(a: Prim, b: Prim, c: Prim, d: Prim, e: Prim) -> Flux {
+    let lo = hllc(hi_side(a, b, c), lo_side(b, c, d))
+    let hi = hllc(hi_side(b, c, d), lo_side(c, d, e))
+    Flux { m: hi.m - lo.m, x: hi.x - lo.x, y: hi.y - lo.y, z: hi.z - lo.z, e: hi.e - lo.e }
+}
+
+@device
+@inline
+priv fn rot_y(q: Prim) -> Prim { Prim { r: q.r, u: q.v, v: q.w, w: q.u, p: q.p } }
+
+@device
+@inline
+priv fn rot_z(q: Prim) -> Prim { Prim { r: q.r, u: q.w, v: q.u, w: q.v, p: q.p } }
+
+//WRAP
+@device
+@inline
+priv fn down(i: u32, by: u32) -> u32 { if i >= by { i - by } else { 0 } }
+
+//WRAP
+@device
+@inline
+priv fn up(i: u32, by: u32, n: u32) -> u32 { if i + by < n { i + by } else { n - 1 } }
+
+//WRAP
+@KERNEL
+pub fn euler_stage(q0: std.gpu.Ptr<f64>, qi: std.gpu.Ptr<f64>, qo: std.gpu.Ptr<f64>, nx: u32, ny: u32, nz: u32, dtdx: f64, a: f64, b: f64) {
+    let i = std.gpu.global_id_x()
+    let j = std.gpu.global_id_y()
+    let k = std.gpu.global_id_z()
+    if i >= nx || j >= ny || k >= nz { return }
+    let sy = nx.to_u64()
+    let sz = sy * ny.to_u64()
+    let nc = sz * nz.to_u64()
+    let x0 = i.to_u64()
+    let y0 = sy * j.to_u64()
+    let z0 = sz * k.to_u64()
+    let c = x0 + y0 + z0
+    let len = 5 * nc
+    let qc = load(qi, nc, c)
+
+    let fx = line(
+        load(qi, nc, down(i, 2).to_u64() + y0 + z0), load(qi, nc, down(i, 1).to_u64() + y0 + z0), qc,
+        load(qi, nc, up(i, 1, nx).to_u64() + y0 + z0), load(qi, nc, up(i, 2, nx).to_u64() + y0 + z0))
+    let fy = line(
+        rot_y(load(qi, nc, x0 + sy * down(j, 2).to_u64() + z0)), rot_y(load(qi, nc, x0 + sy * down(j, 1).to_u64() + z0)), rot_y(qc),
+        rot_y(load(qi, nc, x0 + sy * up(j, 1, ny).to_u64() + z0)), rot_y(load(qi, nc, x0 + sy * up(j, 2, ny).to_u64() + z0)))
+    let fz = line(
+        rot_z(load(qi, nc, x0 + y0 + sz * down(k, 2).to_u64())), rot_z(load(qi, nc, x0 + y0 + sz * down(k, 1).to_u64())), rot_z(qc),
+        rot_z(load(qi, nc, x0 + y0 + sz * up(k, 1, nz).to_u64())), rot_z(load(qi, nc, x0 + y0 + sz * up(k, 2, nz).to_u64())))
+
+    qo[c] = a * rd(q0, c, len) + b * (rd(qi, c, len) - dtdx * (fx.m + fy.m + fz.m))
+    qo[nc + c] = a * rd(q0, nc + c, len) + b * (rd(qi, nc + c, len) - dtdx * (fx.x + fy.z + fz.y))
+    qo[2 * nc + c] = a * rd(q0, 2 * nc + c, len) + b * (rd(qi, 2 * nc + c, len) - dtdx * (fx.y + fy.x + fz.z))
+    qo[3 * nc + c] = a * rd(q0, 3 * nc + c, len) + b * (rd(qi, 3 * nc + c, len) - dtdx * (fx.z + fy.y + fz.x))
+    qo[4 * nc + c] = a * rd(q0, 4 * nc + c, len) + b * (rd(qi, 4 * nc + c, len) - dtdx * (fx.e + fy.e + fz.e))
+}
+
+/// kind 0, 1, 2: Sod shock tube along x, y, z. kind 3: off-centre pressure ball (fully 3D).
+/// kind 4: smooth state that varies in every cell and direction.
+@KERNEL
+pub fn euler_init(q: std.gpu.Ptr<f64>, nx: u32, ny: u32, nz: u32, kind: u32) {
+    let i = std.gpu.global_id_x()
+    let j = std.gpu.global_id_y()
+    let k = std.gpu.global_id_z()
+    if i >= nx || j >= ny || k >= nz { return }
+    let sy = nx.to_u64()
+    let nc = sy * ny.to_u64() * nz.to_u64()
+    let c = i.to_u64() + sy * (j.to_u64() + ny.to_u64() * k.to_u64())
+    if kind == 4 {
+        let x = (i.to_f64() + 0.5) / nx.to_f64()
+        let y = (j.to_f64() + 0.5) / ny.to_f64()
+        let z = (k.to_f64() + 0.5) / nz.to_f64()
+        let r = 1.0 + 0.3 * x + 0.2 * y * y + 0.1 * z
+        let u = 0.1 + 0.2 * x * y + 0.1 * z
+        let v = 0.2 * z - 0.1 * x - 0.1 * y
+        let w = 0.1 * y + 0.1 * x * z
+        q[c] = r
+        q[nc + c] = r * u
+        q[2 * nc + c] = r * v
+        q[3 * nc + c] = r * w
+        q[4 * nc + c] = (1.0 + 0.2 * x + 0.1 * y + 0.3 * z * z) * 2.5 + 0.5 * r * (u * u + v * v + w * w)
+        return
+    }
+    let inside = if kind == 0 { 2 * i < nx } else if kind == 1 { 2 * j < ny } else if kind == 2 { 2 * k < nz } else {
+        let x = (i.to_f64() + 0.5) / nx.to_f64() - 0.45
+        let y = (j.to_f64() + 0.5) / ny.to_f64() - 0.5
+        let z = (k.to_f64() + 0.5) / nz.to_f64() - 0.55
+        x * x + y * y + z * z < 0.04
+    }
+    let p = if inside { 1.0 } else { 0.1 }
+    q[c] = if inside { 1.0 } else { 0.125 }
+    q[nc + c] = 0.0
+    q[2 * nc + c] = 0.0
+    q[3 * nc + c] = 0.0
+    q[4 * nc + c] = p * 2.5
+}
