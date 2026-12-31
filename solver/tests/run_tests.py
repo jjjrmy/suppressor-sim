@@ -314,10 +314,14 @@ def test_gas_and_walls():
     run("gas_parts", **args, **more, run__max_step=60)
     parts, _ = run("gas_parts", **args, **more, run__restart=1)
     names = lambda out, kind: [f.name for f in sorted(out.glob(f"{kind}_*.bin"))]
-    same = ("probes.csv", "diag.csv", "live.csv", "wall_heat.csv", *names(plain, "slice"), *names(plain, "field"))
+    same = ("probes.csv", "diag.csv", "wall_heat.csv", *names(plain, "slice"), *names(plain, "field"))
     differ = [f for f in same if (plain / f).read_bytes() != (whole / f).read_bytes()]
+    # A GPU adds up the live values in another order each run, so their last digit can differ.
+    lives = [table(o / "live.csv") for o in (plain, whole, parts)]
+    differ += ["live.csv " + k for o in lives[1:] for k in lives[0]
+               if len(o[k]) != len(lives[0][k]) or np.abs(o[k] - lives[0][k]).max() > 1e-12 * np.abs(lives[0][k]).max()]
     differ += [f for f in names(whole, "gas") if (whole / f).read_bytes() != (parts / f).read_bytes()]
-    live, slices = table(whole / "live.csv"), {read_slice(f)[0]: read_slice(f)[2] for f in whole.glob("slice_*.bin")}
+    live, slices = lives[1], {read_slice(f)[0]: read_slice(f)[2] for f in whole.glob("slice_*.bin")}
     count = len(names(whole, "field"))
     lined_up = count == 5 and count == len(names(whole, "gas")) == len(names(whole, "wall")) == len(names(parts, "wall")) and not names(plain, "gas")
     off, sums, compared = 0, [], 0
