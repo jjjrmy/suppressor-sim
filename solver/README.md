@@ -32,7 +32,7 @@ cmake -S solver -B solver/build-cuda -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHI
 cmake --build solver/build-cuda -j 8
 ```
 
-For an Apple silicon GPU through Metal (experimental; tried on an M4 Pro with macOS 27.3 and AdaptiveCpp 26.10.0):
+For an Apple silicon GPU through Metal ([step-by-step guide](../README.md#d-your-own-mac-experimental); experimental; tried on an M4 Pro with macOS 27.3 and AdaptiveCpp 26.10.0):
 
 ```sh
 brew install cmake adaptivecpp

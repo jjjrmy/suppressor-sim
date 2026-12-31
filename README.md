@@ -15,7 +15,7 @@ Give it a can as an STL or STEP file and a cartridge load. It works out the gas 
 
 Each can is compared with a bare muzzle, using the same load and barrel.
 
-**Anyone can run it:** in your own cloud account, from the command line or on your own NVIDIA GPU. See [Run it yourself](#run-it-yourself). This repo has no graphical interface, so use an app that supports it or [build your own](#build-your-own-ui).
+**Anyone can run it:** in your own cloud account, from the command line or on your own GPU. See [Run it yourself](#run-it-yourself). This repo has no graphical interface, so use an app that supports it or [build your own](#build-your-own-ui).
 
 **On this page:** [One shot](#one-shot) · [Run it yourself](#run-it-yourself) · [Build your own UI](#build-your-own-ui) · [How it works](#how-it-works) · [The hard parts](#the-hard-parts) · [Why AMReX](#why-amrex) · [What to trust](#what-to-trust) · [Layout](#layout)
 
@@ -57,22 +57,23 @@ All pictures here are simulated: 9mm 147 gr subsonic from a 16 in barrel, on a f
 
 ## Run it yourself
 
-Anyone can run this solver, with any interface or none. There are three ways to do a full 3D run:
+Anyone can run this solver, with any interface or none. There are four ways to do a full 3D run:
 
 | | Good for | You need |
 |---|---|---|
 | [**A. Your own simulator on Modal**](#a-your-own-simulator-on-modal) | Most people, and every app | A [Modal](https://modal.com) account with a payment method |
 | [**B. The command line**](#b-the-command-line) | Changing settings or the solver itself | The same, and this repo |
 | [**C. Your own NVIDIA GPU**](#c-your-own-nvidia-gpu) | No cloud | CUDA 12.2 or newer and a GPU with fast 64-bit maths, such as an A100 or H100 |
+| [**D. Your own Mac**](#d-your-own-mac-experimental) | Trying it for free, with patience | An Apple silicon Mac. Experimental, and much slower |
 
 A and B rent a GPU by the second, so **runs cost real money**. In our tests on an H100, a baffled can took 45 minutes and $3.58, a flow-through can 139 minutes and $11.01, and the bare muzzle each is compared with 18 minutes and $1.45. Prices can change.
 
-You also need [uv](https://docs.astral.sh/uv/). For B and C, clone this repo and run `uv sync` in it.
+You also need [uv](https://docs.astral.sh/uv/). For B, C and D, clone this repo and run `uv sync` in it.
 
 ### A. Your own simulator on Modal
 
 ```sh
-uvx --from https://github.com/jjjrmy/suppressor-sim/releases/download/v1.12.0/gcbench_simulate-1.12.0-py3-none-any.whl gcbench-simulate install
+uvx --from https://github.com/jjjrmy/suppressor-sim/releases/download/v1.13.0/gcbench_simulate-1.13.0-py3-none-any.whl gcbench-simulate install
 ```
 
 This signs you in to Modal, installs the compiled solver there and prints a private link. **Anyone with the link can start runs you pay for.** Your designs, results and bill stay in your account. [runner/README.md](runner/README.md) covers updating, changing the key and removing it.
@@ -125,7 +126,65 @@ uv run python solver/tools/make_case.py runs/geometry/my-can solver/runs/my-can.
 SSIM_SOLVER=solver/build-cuda/ssim_solver uv run python solver/tools/run_cases.py solver/runs/my-can.inputs
 ```
 
-The results are the solver's own files in `solver/runs/my-can/`, listed in [solver/README.md](solver/README.md#run). We have only run it on rented GPUs, so expect to work some things out. There is no one-step way to make a `.gcsim` from a run on your own GPU yet. For an Apple silicon Mac there is an experimental Metal build, described in [solver/README.md](solver/README.md).
+The results are the solver's own files in `solver/runs/my-can/`, listed in [solver/README.md](solver/README.md#run). We have only run it on rented GPUs, so expect to work some things out. There is no one-step way to make a `.gcsim` from a run on your own GPU yet.
+
+### D. Your own Mac (experimental)
+
+An Apple silicon Mac can run the solver on its own GPU through Metal. It is free and needs no cloud, but it is slow.
+
+**Know this first:**
+
+- **It is experimental.** 30 of the 31 solver tests passed on an M4 Pro. The newest one, for the gas in 3D, hasn't been run there, and nobody has run a whole can to the end on Metal yet. The longest try covered the first millisecond and matched the CPU closely. [solver/VALIDATION.md](solver/VALIDATION.md#single-precision-and-metal) has the figures.
+- **A full run takes many hours.** An M4 Pro did about 3e7 cell-steps per second, and an H100 does 1.5e8 to 3e8. So expect 5 to 10 times the H100's time, for the can and again for the bare muzzle.
+- **It computes in single precision,** because Metal has no double. Compare a can only with a bare muzzle run on the same build.
+- **You get the solver's own files.** There is no one-step way to make a `.gcsim` for an app from them yet.
+
+**1. Install the tools.** You need Xcode's command line tools (`xcode-select --install`) and [Homebrew](https://brew.sh). Then, in your clone of this repo:
+
+```sh
+brew install uv cmake adaptivecpp
+uv sync
+```
+
+**2. Build the solver:**
+
+```sh
+cmake -S solver -B solver/build-metal -DAMReX_GPU_BACKEND=SYCL -DCMAKE_CXX_COMPILER=$(which acpp)
+cmake --build solver/build-metal -j 8
+```
+
+**3. Check that it works.** This is one short test. The first start is slow, because the Mac compiles the GPU code then:
+
+```sh
+SSIM_SINGLE=1 SSIM_SOLVER=solver/build-metal/ssim_solver uv run python solver/tests/run_tests.py sod
+```
+
+**4. Make the two cases,** your can and a bare muzzle:
+
+```sh
+uv run ssim geometry prep my-can.stl --cartridge 9mm-luger --load 147-xtp-ultimate-max --barrel-thread 1/2x28 --out runs/geometry/my-can
+uv run ssim geometry prep --cartridge 9mm-luger --load 147-xtp-ultimate-max --barrel-thread 1/2x28 --out runs/geometry/bare
+
+mkdir -p solver/runs
+for case in my-can bare; do
+  uv run python solver/tools/make_case.py runs/geometry/$case solver/runs/$case.inputs \
+    --mode bullet --handoff data/handoffs/9mm-luger-16in/147-xtp-ultimate-max-50mm/handoff.json --gap-cells 2 \
+    --base 0.032 --jet-level 5 --near-level 4 --far-level 3 \
+    --set amr.max_grid_size=128 --set amr.grid_eff=0.7 --set amr.max_grid_iterations=100
+done
+```
+
+Keep the two `amr.` settings for bigger boxes, `max_grid_size` and `grid_eff`. Without them Metal was about five times slower.
+
+**5. Run them,** one after the other. `caffeinate` keeps the Mac awake:
+
+```sh
+SSIM_SOLVER=solver/build-metal/ssim_solver caffeinate -i uv run python solver/tools/run_cases.py solver/runs/my-can.inputs solver/runs/bare.inputs
+```
+
+Progress is in `solver/runs/my-can/log.txt`, and the results land in the same folder. **Never start a second run beside the first.** The GPU shares the Mac's memory, and running out of it has frozen the desktop.
+
+If you finish a whole can, please [tell us](https://github.com/jjjrmy/suppressor-sim/issues) which Mac you used and how long it took.
 
 ### Without a GPU: the instant estimate
 
@@ -397,7 +456,7 @@ This is from our survey in December 2026, not a benchmark. We didn't run every c
 ### What it cost us
 
 - **More of the code is ours to prove.** OpenFOAM has decades of users. This solver has its own tests and few eyes on it.
-- **Apple GPUs are experimental.** Runs normally go to a rented NVIDIA H100. An [experimental build](solver/README.md) runs on Apple silicon through Metal, in single precision and much slower.
+- **Apple GPUs are experimental.** Runs normally go to a rented NVIDIA H100. An [experimental build](#d-your-own-mac-experimental) runs on Apple silicon through Metal, in single precision and much slower.
 - **It does one job.** The bullet moves only along the bore, and the solver isn't meant for general CFD.
 
 ## What to trust

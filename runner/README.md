@@ -5,7 +5,7 @@ Runs suppressor simulations in **your own [Modal](https://modal.com) account**. 
 Install [uv](https://docs.astral.sh/uv/) and run:
 
 ```sh
-uvx --from https://github.com/jjjrmy/suppressor-sim/releases/download/v1.12.0/gcbench_simulate-1.12.0-py3-none-any.whl gcbench-simulate install
+uvx --from https://github.com/jjjrmy/suppressor-sim/releases/download/v1.13.0/gcbench_simulate-1.13.0-py3-none-any.whl gcbench-simulate install
 ```
 
 It signs you in to Modal, installs the solver and prints a link. The link opens [GunCAD Bench](https://guncadbench.com/simulate), whose Mac app can also set all this up for you. Any other app can use the same link, and so can [your own](../README.md#build-your-own-ui). Keep it private, because anyone with it can start runs you pay for.
