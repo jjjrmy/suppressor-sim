@@ -2,7 +2,7 @@
 
 **Nothing here has been checked against a measured suppressor.** These checks compare the solver with exact solutions, textbook formulas, published jet measurements and itself.
 
-`python3 solver/tests/run_tests.py` runs the test cases and `python3 solver/tests/jets.py` the jets. All 31 test cases pass on an NVIDIA H100 at `1cbbf06`. The jets and the whole-suppressor checks were last run on `8b2b589`, before the solver followed outside air and before strong shocks were kept flat (below). Releases up to v1.8.0 use that one and call it `da2b10d`, its name before the history was cleaned. The tests both versions share give the same figures.
+`python3 solver/tests/run_tests.py` runs the test cases and `python3 solver/tests/jets.py` the jets. All 32 test cases pass on an NVIDIA H100 at `0f17e11`. The jets and the whole-suppressor checks were last run on `8b2b589`, before the solver followed outside air and before strong shocks were kept flat (below). Releases up to v1.8.0 use that one and call it `da2b10d`, its name before the history was cleaned. The tests both versions share give the same figures.
 
 A few checks needed a whole suppressor. **Those designs aren't published, so you can't repeat them here.** They are marked, and only what they say about the solver is given.
 
@@ -125,7 +125,7 @@ Up to solver version 2, a strong shock lying along the grid broke up into finger
 
 ## Single precision and Metal
 
-The Metal build for Apple GPUs computes in single precision, because Metal has no double. `-DAMReX_PRECISION=SINGLE` gives a CPU build the same arithmetic. Both were run on an Apple M4 Pro (macOS 27.3, AdaptiveCpp 26.10.0) with `SSIM_SINGLE=1`, which bounds the seven checks that expect double-precision rounding at 1e-4 instead. The worst of them measured 4e-5. **All 30 test cases of that version pass in both.** `gas_and_walls` came later and hasn't been run on Metal.
+The Metal build for Apple GPUs computes in single precision, because Metal has no double. `-DAMReX_PRECISION=SINGLE` gives a CPU build the same arithmetic. Both were run on an Apple M4 Pro (macOS 27.3, AdaptiveCpp 26.10.0) with `SSIM_SINGLE=1`, which bounds the seven checks that expect double-precision rounding at 1e-4 instead. The worst of them measured 4e-5. **All 30 test cases of that version pass in both.** `gas_and_walls` and `needles` came later and haven't been run on Metal.
 
 With these changes the double-precision build is unchanged: `fingerprint.py` gives the same three hashes as before, and the CUDA build passes all 30 test cases on an NVIDIA H100.
 
