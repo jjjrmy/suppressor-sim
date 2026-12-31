@@ -82,7 +82,7 @@ void Solver::measure_static (int lev, int box, Box const& cells)
     ParallelFor(cells & L.V0[box].box(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
         int n = 0;
         for (int z = 0; z < NS; ++z) { n += popcount(b(i,j,k,z)); }
-        v0(i,j,k) = v1(i,j,k) = n / 512.0;
+        v0(i,j,k) = v1(i,j,k) = n / Real(512);
     });
     auto const& ax = L.ap[0][box].array();
     auto const& ay = L.ap[1][box].array();
@@ -94,15 +94,15 @@ void Solver::measure_static (int lev, int box, Box const& cells)
     ParallelFor(inner(0), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
         int n = 0;
         for (int z = 0; z < NS; ++z) { n += popcount((b(i-1,j,k,z) >> 7) & b(i,j,k,z) & COL0); }
-        ax(i,j,k) = n / 64.0;
+        ax(i,j,k) = n / Real(64);
     });
     ParallelFor(inner(1), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
         int n = 0;
         for (int z = 0; z < NS; ++z) { n += popcount((b(i,j-1,k,z) >> 56) & b(i,j,k,z) & 0xffULL); }
-        ay(i,j,k) = n / 64.0;
+        ay(i,j,k) = n / Real(64);
     });
     ParallelFor(inner(2), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-        az(i,j,k) = popcount(b(i,j,k-1,7) & b(i,j,k,0)) / 64.0;
+        az(i,j,k) = popcount(b(i,j,k-1,7) & b(i,j,k,0)) / Real(64);
     });
 }
 
@@ -136,18 +136,18 @@ void Solver::build_static_geometry (int lev)
                 for (int sy = 0; sy < NS; ++sy) {
                 for (int sx = 0; sx < NS; ++sx) {
                     int asked, bad;
-                    solid.column(plo[0] + (i + (sx + 0.5) / NS) * dx[0], plo[1] + (j + (sy + 0.5) / NS) * dx[1], iv, asked, bad);
+                    solid.column(plo[0] + (i + (sx + Real(0.5)) / NS) * dx[0], plo[1] + (j + (sy + Real(0.5)) / NS) * dx[1], iv, asked, bad);
                     for (int m = 0; m < solid.nmesh; ++m) {
                         c(i,j,0,2*m) += (asked >> m) & 1;
                         c(i,j,0,2*m+1) += (bad >> m) & 1;
                     }
                     const std::uint64_t bit = std::uint64_t(1) << (sx + NS * sy);
                     for (int s = 0; s < iv.n; ++s) {
-                        const double h = dx[2] / NS;
-                        // Clamped as doubles, because a solid may reach far outside the box.
-                        const double zlo = double(lo.z) * NS, zhi = double(hi.z + 1) * NS;
-                        const long a = long(amrex::max(std::ceil((iv.z0[s] - plo[2]) / h - 0.5), zlo));
-                        const long e = long(amrex::min(std::ceil((iv.z1[s] - plo[2]) / h - 0.5), zhi));
+                        const Real h = dx[2] / NS;
+                        // Clamped before the cast, because a solid may reach far outside the box.
+                        const Real zlo = Real(lo.z) * NS, zhi = Real(hi.z + 1) * NS;
+                        const long a = long(amrex::max(std::ceil((iv.z0[s] - plo[2]) / h - Real(0.5)), zlo));
+                        const long e = long(amrex::min(std::ceil((iv.z1[s] - plo[2]) / h - Real(0.5)), zhi));
                         for (long q = a; q < e; ++q) {
                             const long k = q >= 0 ? q / NS : -((-q + NS - 1) / NS);
                             b(i, j, int(k), int(q - k * NS)) &= ~bit;
@@ -199,7 +199,7 @@ void Solver::build_static_geometry (int lev)
     }
 }
 
-Box Solver::tube_box (int lev, Real t0, Real t1) const
+Box Solver::tube_box (int lev, double t0, double t1) const
 {
     auto const dx = geom[lev].CellSizeArray();
     auto const plo = geom[lev].ProbLoArray();
@@ -211,7 +211,7 @@ Box Solver::tube_box (int lev, Real t0, Real t1) const
     return {IntVect(ic - half, jc - half, k0), IntVect(ic + half - 1, jc + half - 1, k1)};
 }
 
-void Solver::move_geometry (int lev, Real t0, Real t1)
+void Solver::move_geometry (int lev, double t0, double t1)
 {
     auto& L = m_lev[lev];
     auto const dx = geom[lev].CellSizeArray();
@@ -234,7 +234,7 @@ void Solver::move_geometry (int lev, Real t0, Real t1)
         auto const& b = (*L.bits)[mfi].const_array();
         auto const& v0 = L.V0[mfi].array();
         auto const& v1 = L.V1[mfi].array();
-        ParallelFor(cells, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+        in_double(cells, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
             const double zc = plo[2] + k * dx[2], zt = zc + dx[2];
             double c0 = 0, c1 = 0;
             std::uint64_t full0 = 0, full1 = 0;
@@ -272,7 +272,7 @@ void Solver::move_geometry (int lev, Real t0, Real t1)
             auto const& a = L.ap[d][mfi].array();
             Box faces = amrex::surroundingNodes(cells, d);
             faces.growLo(d, -1).growHi(d, -1);
-            ParallelFor(faces & L.ap[d][mfi].box(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            in_double(faces & L.ap[d][mfi].box(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (a(i,j,k) <= 0) { return; }
                 const double zc = plo[2] + k * dx[2];
                 double c = 0;
@@ -296,7 +296,7 @@ void Solver::move_geometry (int lev, Real t0, Real t1)
         auto const& az = L.ap[2][mfi].array();
         Box faces = amrex::surroundingNodes(cells, 2);
         faces.growLo(2, -1).growHi(2, -1);
-        ParallelFor(faces & L.ap[2][mfi].box(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+        in_double(faces & L.ap[2][mfi].box(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
             if (az(i,j,k) <= 0) { return; }
             const double zf = plo[2] + k * dx[2];
             const std::uint64_t open = b(i,j,k-1,7) & b(i,j,k,0);
@@ -335,13 +335,15 @@ void Solver::build_neighborhoods (int lev, int box, Box const& cells)
     auto const& az = L.ap[2][box].const_array();
     auto const& nb = L.nb[box].array();
     auto const& cnt = L.N[box].array();
+    // Scores within rounding of each other are equal, and single precision rounds at 6e-8.
+    const Real tie = sizeof(Real) == 8 ? 1e-12 : 1e-5;
 
     ParallelFor(cells & L.nb[box].box(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
         nb(i,j,k) = 0;
         if (!m(i,j,k) || v(i,j,k) <= 0) { return; }
         int set = 1 << 13;
         Real sum = v(i,j,k);
-        while (sum < 0.5) {
+        while (sum < Real(0.5)) {
             Real best = 0;
             int pick = 0;
             for (int q = 0; q < 27; ++q) {
@@ -360,8 +362,8 @@ void Solver::build_neighborhoods (int lev, int box, Box const& cells)
                     const Real a = d == 0 ? ax(fi,fj,fk) : d == 1 ? ay(fi,fj,fk) : az(fi,fj,fk);
                     const Real score = a * v(ii,jj,kk);
                     // Equal candidates are all taken, so the choice has no preferred direction.
-                    if (score > best * (1 + 1e-12)) { best = score; pick = 1 << id; }
-                    else if (score > 0 && score >= best * (1 - 1e-12)) { pick |= 1 << id; }
+                    if (score > best * (1 + tie)) { best = score; pick = 1 << id; }
+                    else if (score > 0 && score >= best * (1 - tie)) { pick |= 1 << id; }
                 }}
             }
             if (!pick) { break; }

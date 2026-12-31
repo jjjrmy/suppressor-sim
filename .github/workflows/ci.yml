@@ -56,3 +56,33 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # sod takes seconds; the other solver tests are meant for a rented GPU.
       - run: uv run --locked python solver/tests/run_tests.py sod
+
+  solver-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: brew install libomp
+      - run: cmake -S solver -B solver/build -DOpenMP_ROOT=/opt/homebrew/opt/libomp -DCMAKE_CXX_FLAGS=-mcpu=native
+      - run: cmake --build solver/build -j 4
+
+  solver-metal:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The compiler of this build. Homebrew has no way to pin it, so the log says which one it got.
+      - run: brew install adaptivecpp && acpp --acpp-version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: solver/build-metal/_deps
+          key: amrex-metal-${{ hashFiles('solver/CMakeLists.txt', 'solver/patches/**') }}
+      - run: cmake -S solver -B solver/build-metal -DAMReX_GPU_BACKEND=SYCL -DCMAKE_CXX_COMPILER=$(which acpp)
+      - run: cmake --build solver/build-metal -j 4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # A runner is a virtual machine and may have no GPU that Metal can use; then the build is all that is checked.
+      - name: sod on the GPU, if there is one
+        run: |
+          if acpp-info | grep -A1 'Loaded backend.*Metal' | grep -q 'Found device'; then
+            SSIM_SINGLE=1 SSIM_SOLVER=solver/build-metal/ssim_solver uv run --locked python solver/tests/run_tests.py sod
+          else
+            echo "::notice::No Metal device on this runner: compiled only."
+          fi

@@ -24,11 +24,11 @@ public:
 
     struct Spans {
         int n = 0;
-        double z0[MAX_SPANS], z1[MAX_SPANS];
+        amrex::Real z0[MAX_SPANS], z1[MAX_SPANS];
         // Which part each span belongs to: 0 for the first mesh, the barrel, and 1 for the rest.
         signed char part[MAX_SPANS], now = 1;
         AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-        bool add (double a, double b) noexcept {
+        bool add (amrex::Real a, amrex::Real b) noexcept {
             if (n == MAX_SPANS) { return false; }
             z0[n] = a; z1[n] = b; part[n] = now; ++n;
             return true;
@@ -38,19 +38,19 @@ public:
         float const* tris;
         int const* start;
         int const* items;
-        double x0, y0, x1, y1, h;
+        amrex::Real x0, y0, x1, y1, h;
         int nx, ny;
     };
     // Plain data that device code can copy.
     struct View {
         amrex::GpuArray<Mesh, MAX_MESHES> mesh;
-        amrex::GpuArray<double, 4> const* sphere;
-        amrex::GpuArray<double, 4> const* tube;
+        amrex::GpuArray<amrex::Real, 4> const* sphere;
+        amrex::GpuArray<amrex::Real, 4> const* tube;
         int nmesh, nsphere, ntube;
 
         // Solid spans along the line; bad gets a bit for each mesh the line enters without leaving, asked one per mesh it meets.
         AMREX_GPU_HOST_DEVICE inline
-        void column (double x, double y, Spans& out, int& asked, int& bad) const noexcept;
+        void column (amrex::Real x, amrex::Real y, Spans& out, int& asked, int& bad) const noexcept;
     };
 
     void add_stl (std::string const& path, double scale);
@@ -73,37 +73,37 @@ private:
         long asked = 0, bad = 0;
     };
     std::vector<std::unique_ptr<Store>> m_meshes;
-    std::vector<amrex::GpuArray<double, 4>> m_spheres, m_tubes;
-    amrex::Gpu::DeviceVector<amrex::GpuArray<double, 4>> m_sphere_data, m_tube_data;
+    std::vector<amrex::GpuArray<amrex::Real, 4>> m_spheres, m_tubes;
+    amrex::Gpu::DeviceVector<amrex::GpuArray<amrex::Real, 4>> m_sphere_data, m_tube_data;
 };
 
 namespace detail {
 AMREX_GPU_HOST_DEVICE inline
-bool cross_mesh (Solid::Mesh const& m, double px, double py, Solid::Spans& out) noexcept
+bool cross_mesh (Solid::Mesh const& m, amrex::Real px, amrex::Real py, Solid::Spans& out) noexcept
 {
     const int i = amrex::min(amrex::max(int((px - m.x0) / m.h), 0), m.nx - 1);
     const int j = amrex::min(amrex::max(int((py - m.y0) / m.h), 0), m.ny - 1);
     const int bin = j * m.nx + i;
-    double z[Solid::MAX_HITS];
+    amrex::Real z[Solid::MAX_HITS];
     int sign[Solid::MAX_HITS];
     int n = 0;
     for (int q = m.start[bin]; q < m.start[bin + 1]; ++q) {
         float const* t = m.tris + 9 * std::size_t(m.items[q]);
-        const double ax = t[0] - px, ay = t[1] - py, bx = t[3] - px, by = t[4] - py, cx = t[6] - px, cy = t[7] - py;
-        const double wa = bx * cy - by * cx, wb = cx * ay - cy * ax, wc = ax * by - ay * bx;
-        const double area = wa + wb + wc;
+        const amrex::Real ax = t[0] - px, ay = t[1] - py, bx = t[3] - px, by = t[4] - py, cx = t[6] - px, cy = t[7] - py;
+        const amrex::Real wa = bx * cy - by * cx, wb = cx * ay - cy * ax, wc = ax * by - ay * bx;
+        const amrex::Real area = wa + wb + wc;
         if (area == 0) { continue; }
         if (!((area > 0 && wa >= 0 && wb >= 0 && wc >= 0) || (area < 0 && wa <= 0 && wb <= 0 && wc <= 0))) { continue; }
         if (n == Solid::MAX_HITS) { return false; }
         // An upward-facing triangle is where a rising line leaves the solid.
-        const double hz = (wa * t[2] + wb * t[5] + wc * t[8]) / area;
+        const amrex::Real hz = (wa * t[2] + wb * t[5] + wc * t[8]) / area;
         const int hs = area > 0 ? -1 : 1;
         int k = n++;
         for (; k > 0 && (z[k-1] > hz || (z[k-1] == hz && sign[k-1] > hs)); --k) { z[k] = z[k-1]; sign[k] = sign[k-1]; }
         z[k] = hz; sign[k] = hs;
     }
     int depth = 0, lowest = 0;
-    double z0 = 0;
+    amrex::Real z0 = 0;
     for (int k = 0; k < n; ++k) {
         const int next = depth + sign[k];
         if (depth <= 0 && next > 0) { z0 = z[k]; }
@@ -116,17 +116,17 @@ bool cross_mesh (Solid::Mesh const& m, double px, double py, Solid::Spans& out) 
 }
 
 AMREX_GPU_HOST_DEVICE inline
-void Solid::View::column (double x, double y, Spans& out, int& asked, int& bad) const noexcept
+void Solid::View::column (amrex::Real x, amrex::Real y, Spans& out, int& asked, int& bad) const noexcept
 {
     out.n = 0;
     out.now = 1;
     asked = bad = 0;
     for (int s = 0; s < nsphere; ++s) {
         auto const& c = sphere[s];
-        const double d2 = c[3]*c[3] - (x-c[0])*(x-c[0]) - (y-c[1])*(y-c[1]);
+        const amrex::Real d2 = c[3]*c[3] - (x-c[0])*(x-c[0]) - (y-c[1])*(y-c[1]);
         if (d2 > 0) { out.add(c[2] - std::sqrt(d2), c[2] + std::sqrt(d2)); }
     }
-    const double r = std::hypot(x, y);
+    const amrex::Real r = std::hypot(x, y);
     for (int t = 0; t < ntube; ++t) {
         if (r >= tube[t][0] && r < tube[t][1]) { out.add(tube[t][2], tube[t][3]); }
     }
@@ -138,9 +138,11 @@ void Solid::View::column (double x, double y, Spans& out, int& asked, int& bad) 
         const int before = out.n;
         bool ok = false;
         // Round coordinates often hit vertices and edges, so lines are nudged, and nudged again if the count is off.
+        // In single precision a nudge this small rounds away 31 mm from the axis, so it is 100 times larger there.
+        const amrex::Real far = sizeof(amrex::Real) == 8 ? 1 : 100;
         for (int n = 1; n <= 4 && !ok; ++n) {
             out.n = before;
-            ok = detail::cross_mesh(m, x + n * n * 1.37e-9, y + n * n * 2.71e-9, out);
+            ok = detail::cross_mesh(m, x + n * n * amrex::Real(1.37e-9) * far, y + n * n * amrex::Real(2.71e-9) * far, out);
         }
         if (!ok) { bad |= 1 << k; }
     }

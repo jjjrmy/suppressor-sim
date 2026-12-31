@@ -481,6 +481,17 @@ def test_refuses_mismatched_runs(pair, tmp_path):
     refuses(make_run(tmp_path / "short", True, 1e3, stop=3e-3), pair[1], "5 ms after the gas")
 
 
+def test_precision_is_kept_and_never_mixed(pair):
+    assert Run(pair[0]).precision == "double"
+    for run in pair:
+        (run / "out/log.txt").write_text("precision: single\nstep 1\ndone: 1 steps, 1 s\n")
+    _, m = pack(Run(pair[0]), Run(pair[1]))
+    assert m["solver"]["can"]["precision"] == m["solver"]["bare"]["precision"] == "single"
+    info = json.loads((pair[1] / "run.json").read_text())
+    (pair[1] / "run.json").write_text(json.dumps(info | {"precision": "double"}))
+    refuses(*pair, "differ in precision: single with the can, double bare")
+
+
 def test_works_without_run_json(pair):
     (pair[0] / "run.json").unlink()
     (pair[1] / "run.json").write_text("{}")

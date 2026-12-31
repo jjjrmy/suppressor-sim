@@ -39,10 +39,10 @@ void add_mixing (Array4<Real const> const& q, Array4<Real const> const& t, IntVe
 {
     const Real rl = q(il,QRHO), rr = q(ir,QRHO);
     // In one step the thinner cell can't pass on more than it holds, counting six faces, the Prandtl number and h/e.
-    const Real mu = amrex::min(0.5 * (t(il,9) + t(ir,9)) * 2 * rl * rr / (rl + rr), amrex::min(rl, rr) * dx * dx / (12 * dt));
+    const Real mu = amrex::min(Real(0.5) * (t(il,9) + t(ir,9)) * 2 * rl * rr / (rl + rr), amrex::min(rl, rr) * dx * dx / (12 * dt));
     Real g[3][3];
     for (int m = 0; m < 3; ++m) {
-        for (int e = 0; e < 3; ++e) { g[m][e] = 0.5 * (t(il,3*m+e) + t(ir,3*m+e)); }
+        for (int e = 0; e < 3; ++e) { g[m][e] = Real(0.5) * (t(il,3*m+e) + t(ir,3*m+e)); }
         g[m][d] = (q(ir,QU+m) - q(il,QU+m)) / dx;
     }
     const Real div = g[0][0] + g[1][1] + g[2][2];
@@ -50,7 +50,7 @@ void add_mixing (Array4<Real const> const& q, Array4<Real const> const& t, IntVe
     for (int m = 0; m < 3; ++m) {
         const Real tau = mu * (g[m][d] + g[d][m] - (m == d ? Real(2.0 / 3.0) * div : Real(0)));
         f[UMX+m] -= tau;
-        work += tau * 0.5 * (q(il,QU+m) + q(ir,QU+m));
+        work += tau * Real(0.5) * (q(il,QU+m) + q(ir,QU+m));
     }
     const Real a = mu / dx, fk = a / turb.sigma_k * (q(ir,QK) - q(il,QK));
     f[UE] -= work + a / turb.prandtl * (t(ir,10) - t(il,10)) + fk;
@@ -67,10 +67,10 @@ using mixing::heir;
 
 // A hand-off profile along the barrel, with the columns of one table.
 struct Profile {
-    double const *x, *p, *T, *u;
+    Real const *x, *p, *T, *u;
     int n;
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    Real at (double const* y, double q) const noexcept {
+    Real at (Real const* y, Real q) const noexcept {
         if (q <= x[0]) { return y[0]; }
         if (q >= x[n-1]) { return y[n-1]; }
         int lo = 0, hi = n - 1;
@@ -86,9 +86,9 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 bool wants_finer (Solver::Zone const* zone, int n, int lev, GpuArray<Real, 3> const& plo, GpuArray<Real, 3> const& dx,
                   int i, int j, int k) noexcept
 {
-    const Real x = plo[0] + (i + 0.5) * dx[0], y = plo[1] + (j + 0.5) * dx[1], z = plo[2] + (k + 0.5) * dx[2];
+    const Real x = plo[0] + (i + Real(0.5)) * dx[0], y = plo[1] + (j + Real(0.5)) * dx[1], z = plo[2] + (k + Real(0.5)) * dx[2];
     for (int m = 0; m < n; ++m) {
-        if (zone[m].level > lev && zone[m].shape.contains(x, y, z, 0.5 * dx[0])) { return true; }
+        if (zone[m].level > lev && zone[m].shape.contains(x, y, z, Real(0.5) * dx[0])) { return true; }
     }
     return false;
 }
@@ -306,7 +306,7 @@ Solver::Solver ()
             pp.get("muzzle_z", m_muzzle_z);
             read_handoff(file);
         } else if (pp.contains("outline_s")) {
-            std::vector<Real> s, r, t, z, v;
+            std::vector<double> s, r, t, z, v;
             pp.getarr("outline_s", s);
             pp.getarr("outline_r", r);
             pp.getarr("t", t);
@@ -452,7 +452,7 @@ void Solver::read_handoff (std::string const& path)
         if (grooves) {
             const double groove = h["barrel"]["groove_diameter_m"].num(), bore = h["barrel"]["bore_diameter_m"].num();
             if (groove <= bore) { amrex::Abort("handoff.json: the grooves must be wider than the bore"); }
-            m_rifling = {m_bullet.twist, (groove - bore) / 2, groove / 2, -1e30, m_muzzle_z};
+            m_rifling = {Real(m_bullet.twist), Real((groove - bore) / 2), Real(groove / 2), Real(-1e30), m_muzzle_z};
         }
     }
 }
@@ -568,6 +568,7 @@ void Solver::init ()
     }
     build_geometry();
     amrex::Print() << m_solid.check();
+    amrex::Print() << "precision: " << (sizeof(Real) == 8 ? "double" : "single") << "\n";
     amrex::Print() << "wall friction: " << (m_wall.on ? "on, smooth walls" : "off") << "\n";
     amrex::Print() << "wall heat: ";
     if (m_wall.on && m_wall.cold > 0) { amrex::Print() << "on, walls at " << m_wall.cold << " K\n"; }
@@ -682,8 +683,8 @@ void Solver::init_state ()
         // A rifle's chamber is wider than its bore.
         for (double area : m_handoff["behind"]["area_m2"].nums()) { widest = std::max(widest, std::sqrt(area / M_PI)); }
     }
-    Gpu::DeviceVector<double> columns[8];
-    for (int c = 0; c < 8; ++c) { columns[c] = to_device(table[c]); }
+    Gpu::DeviceVector<Real> columns[8];
+    for (int c = 0; c < 8; ++c) { columns[c] = to_device(std::vector<Real>(table[c].begin(), table[c].end())); }
     const Profile behind{columns[0].data(), columns[1].data(), columns[2].data(), columns[3].data(), int(columns[0].size())};
     const Profile ahead{columns[4].data(), columns[5].data(), columns[6].data(), columns[7].data(), int(columns[4].size())};
     auto const regions = to_device(m_regions);
@@ -693,20 +694,20 @@ void Solver::init_state ()
     const Turb turb = m_turb;
     const bool handoff = m_has_handoff;
     const Real muzzle = m_muzzle_z;
-    const double front = base + 0.5 * m_bullet.length;
+    const Real front = base + 0.5 * m_bullet.length, back = base, far = breech;
     for (int lev = 0; lev <= finest_level; ++lev) {
         auto& L = m_lev[lev];
         auto const dx = geom[lev].CellSizeArray();
         auto const plo = geom[lev].ProbLoArray();
         // Cut cells on the bore wall can have their centre outside the bore.
-        const double rb = widest + 0.87 * dx[0];
+        const Real rb = widest + 0.87 * dx[0];
         const CanCells can = can_cells(lev, m_plane_z);
         for (MFIter mfi(L.U); mfi.isValid(); ++mfi) {
             auto const& U = L.U[mfi].array();
             auto const& V = L.V1[mfi].const_array();
             ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (V(i,j,k) <= 0) { return; }
-                const Real x = plo[0] + (i + 0.5) * dx[0], y = plo[1] + (j + 0.5) * dx[1], z = plo[2] + (k + 0.5) * dx[2];
+                const Real x = plo[0] + (i + Real(0.5)) * dx[0], y = plo[1] + (j + Real(0.5)) * dx[1], z = plo[2] + (k + Real(0.5)) * dx[2];
                 Real q[NPRIM];
                 bool set = false, dyed = !can(i, j, k);
                 for (int n = 0; n < nregion; ++n) {
@@ -719,16 +720,16 @@ void Solver::init_state ()
                     set = true;
                 }
                 if (handoff && std::hypot(x, y) < rb) {
-                    const double xm = z - muzzle;
+                    const Real xm = z - muzzle;
                     // Air in the barrel didn't begin outside, whether or not the hand-off says how it moves.
-                    dyed = dyed && !(xm > breech && xm < 0);
-                    if (xm > breech && xm < front) {
-                        const double p = behind.at(behind.p, xm), T = behind.at(behind.T, xm);
+                    dyed = dyed && !(xm > far && xm < 0);
+                    if (xm > far && xm < front) {
+                        const Real p = behind.at(behind.p, xm), T = behind.at(behind.T, xm);
                         const Real s[NPRIM] = {eos.rho_pT(p, T, 1), 0, 0, behind.at(behind.u, xm), p, 1, 0, 0, 0};
                         for (int m = 0; m < NPRIM; ++m) { q[m] = s[m]; }
                         set = true;
-                    } else if (ahead.n > 0 && xm > base && xm < 0) {
-                        const double p = ahead.at(ahead.p, xm), T = ahead.at(ahead.T, xm);
+                    } else if (ahead.n > 0 && xm > back && xm < 0) {
+                        const Real p = ahead.at(ahead.p, xm), T = ahead.at(ahead.T, xm);
                         const Real s[NPRIM] = {eos.rho_pT(p, T, 0), 0, 0, ahead.at(ahead.u, xm), p, 0, 0, 0, 0};
                         for (int m = 0; m < NPRIM; ++m) { q[m] = s[m]; }
                         set = true;
@@ -771,7 +772,7 @@ void Solver::apply_bc (MultiFab& mf, Geometry const& g) const
                 const Real x0 = g.ProbLo(0), y0 = g.ProbLo(1), hx = g.CellSize(0), hy = g.CellSize(1);
                 ParallelFor(gb, NCONS, [=] AMREX_GPU_DEVICE (int i, int j, int k, int m) {
                     if (kind == 2) {
-                        const Real x = x0 + (i + 0.5) * hx, y = y0 + (j + 0.5) * hy;
+                        const Real x = x0 + (i + Real(0.5)) * hx, y = y0 + (j + Real(0.5)) * hy;
                         U(i,j,k,m) = x * x + y * y < r2 ? in[m] : amb[m];
                         return;
                     }
@@ -808,7 +809,7 @@ void Solver::fill_ghosts (int lev, MultiFab& U)
             b.setHi(d, t);
         }
     }
-    amrex::FillPatchTwoLevels(U, m_time, {&m_lev[lev-1].U}, {m_time}, {&U}, {m_time}, 0, 0, NCONS,
+    amrex::FillPatchTwoLevels(U, Real(m_time), {&m_lev[lev-1].U}, {Real(m_time)}, {&U}, {Real(m_time)}, 0, 0, NCONS,
                               geom[lev-1], geom[lev], cbc, 0, fbc, 0, refRatio(lev-1), &cell_cons_interp, bcs, 0);
 }
 
@@ -862,7 +863,7 @@ void Solver::compute_flux (int lev, Real dt, bool hancock)
                 if (nq > NPRIM) {
                     const auto mix = eos.mix(p[QY]);
                     q(i,j,k,NPRIM) = eos.temperature(p[QRHO], p[QP], p[QY])
-                        + 0.5 * (p[QU]*p[QU] + p[QV]*p[QV] + p[QW]*p[QW]) / (mix.cv + mix.R);
+                        + Real(0.5) * (p[QU]*p[QU] + p[QV]*p[QV] + p[QW]*p[QW]) / (mix.cv + mix.R);
                 }
             });
             if (cut && m_bullet.active) {
@@ -898,7 +899,7 @@ void Solver::compute_flux (int lev, Real dt, bool hancock)
                 if (hancock) {
                     const Real rc2 = c[QRHO] * eos.sound2(c[QRHO], c[QP], c[QY]);
                     for (int d = 0; d < 3; ++d) {
-                        const Real a = 0.5 * dtdx[d];
+                        const Real a = Real(0.5) * dtdx[d];
                         for (int m = 0; m < NPRIM; ++m) { h[m] -= a * c[QU+d] * g[d][m]; }
                         h[QRHO] -= a * c[QRHO] * g[d][QU+d];
                         h[QP] -= a * rc2 * g[d][QU+d];
@@ -906,16 +907,16 @@ void Solver::compute_flux (int lev, Real dt, bool hancock)
                     }
                 }
                 // Drop to first order wherever an edge state would approach vacuum.
-                bool good = h[QRHO] > 0.1 * c[QRHO] && h[QP] > 0.1 * c[QP];
+                bool good = h[QRHO] > Real(0.1) * c[QRHO] && h[QP] > Real(0.1) * c[QP];
                 for (int d = 0; d < 3; ++d) {
-                    good = good && h[QRHO] - 0.5 * std::abs(g[d][QRHO]) > 0.1 * c[QRHO]
-                                && h[QP] - 0.5 * std::abs(g[d][QP]) > 0.1 * c[QP];
+                    good = good && h[QRHO] - Real(0.5) * std::abs(g[d][QRHO]) > Real(0.1) * c[QRHO]
+                                && h[QP] - Real(0.5) * std::abs(g[d][QP]) > Real(0.1) * c[QP];
                 }
                 h[QY] = amrex::min(amrex::max(h[QY], Real(0)), Real(1));
                 h[QA] = amrex::min(amrex::max(h[QA], Real(0)), Real(1));
                 for (int m = 0; m < NPRIM; ++m) {
                     w(i,j,k,m) = good ? h[m] : c[m];
-                    for (int d = 0; d < 3; ++d) { s(i,j,k,m + d * NPRIM) = good ? 0.5 * g[d][m] : 0; }
+                    for (int d = 0; d < 3; ++d) { s(i,j,k,m + d * NPRIM) = good ? Real(0.5) * g[d][m] : 0; }
                 }
             });
             // Velocity gradients (0-8), eddy viscosity over density (9) and enthalpy (10).
@@ -947,8 +948,8 @@ void Solver::compute_flux (int lev, Real dt, bool hancock)
                     Real s2 = 0, w2 = 0;
                     for (int m = 0; m < 3; ++m) {
                         for (int d = 0; d < 3; ++d) {
-                            s2 += 0.5 * (g[m][d] + g[d][m]) * (g[m][d] + g[d][m]);
-                            w2 += 0.5 * (g[m][d] - g[d][m]) * (g[m][d] - g[d][m]);
+                            s2 += Real(0.5) * (g[m][d] + g[d][m]) * (g[m][d] + g[d][m]);
+                            w2 += Real(0.5) * (g[m][d] - g[d][m]) * (g[m][d] - g[d][m]);
                         }
                     }
                     const Real strain = std::sqrt(s2);
@@ -1163,7 +1164,7 @@ void Solver::update (int lev, Real dt)
                         return !msk(o) && inside.contains(o) && far(o) > 0 && ap[d](up ? o : iv) > 0;
                     };
                     IntVect o;
-                    if (vol < 0.5) {
+                    if (vol < Real(0.5)) {
                         for (int q = 0; q < 6; ++q) {
                             if (!partner(q, o)) { continue; }
                             there += far(o) / 6;
@@ -1206,7 +1207,7 @@ void Solver::update (int lev, Real dt)
             ops.eval(bx, counts, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Long, Long> {
                 if (!msk(i,j,k)) { return {0, 0}; }
                 const Real rho = U(i,j,k,URHO);
-                const Real ke = 0.5 * (U(i,j,k,UMX)*U(i,j,k,UMX) + U(i,j,k,UMY)*U(i,j,k,UMY) + U(i,j,k,UMZ)*U(i,j,k,UMZ)) / rho;
+                const Real ke = Real(0.5) * (U(i,j,k,UMX)*U(i,j,k,UMX) + U(i,j,k,UMY)*U(i,j,k,UMY) + U(i,j,k,UMZ)*U(i,j,k,UMZ)) / rho;
                 const Real Y = U(i,j,k,UY) / rho;
                 if (rho > rmin && eos.pressure(rho, U(i,j,k,UE) - ke - U(i,j,k,UK), Y) > pmin) { return {0, 0}; }
                 if (amrex::isnan(rho) || amrex::isnan(U(i,j,k,UE))) { return {0, 1}; }
@@ -1520,7 +1521,7 @@ Real Solver::compute_dt ()
     m_limit.gas_dt = m_cfl / gas;
     if (m_bullet.active) {
         const Real w = std::abs(m_bullet.speed(m_time));
-        if (w > 0) { dt = std::min(dt, 0.4 * geom[finest_level].CellSize(2) / w); }
+        if (w > 0) { dt = std::min(dt, Real(0.4) * geom[finest_level].CellSize(2) / w); }
     }
     return dt;
 }
@@ -1554,8 +1555,11 @@ void Solver::run ()
     while (m_time < m_stop * (1 - 1e-12) && m_step < m_max_step) {
         if (!m_dropped && m_bullet.active && m_bullet.base(m_time) > m_drop_z) { drop_zones(); cells = count_cells(); }
         Real next = compute_dt();
-        if (m_step < 10) { next *= 0.2; } else if (m_last_dt > 0) { next = std::min(next, 1.2 * m_last_dt); }
-        const Real dt = std::min(next, m_stop - m_time);
+        if (m_step < 10) { next *= 0.2; } else if (m_last_dt > 0) { next = std::min(next, Real(1.2) * m_last_dt); }
+        const double left = m_stop - m_time;
+        Real dt = std::min(next, Real(left));
+        // A float that rounded down would leave a sliver of time for one more step.
+        if (dt < left && dt < next) { dt = std::nextafter(dt, next); }
         advance(dt);
         m_time += dt;
         m_bullet.push(m_time, m_impulse);

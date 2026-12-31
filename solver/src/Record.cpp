@@ -11,7 +11,9 @@ CanCells Solver::can_cells (int lev, Real z1) const
     if (!m_rec.can) { return {}; }
     auto const& g = geom[lev];
     const Real h = g.CellSize(2), lo = g.ProbLo(2);
-    return {int(std::ceil((m_rec.z0 - lo) / h - Real(1e-6))), int(std::floor((z1 - lo) / h + Real(1e-6))),
+    // A plane on a cell face has to land on it. In single precision its place among the cells is only good to about 1e-4 of a cell.
+    const Real slack = sizeof(Real) == 8 ? 1e-6 : 1e-2;
+    return {int(std::ceil((m_rec.z0 - lo) / h - slack)), int(std::floor((z1 - lo) / h + slack)),
             m_rec.r, g.ProbLo(0), g.ProbLo(1), g.CellSize(0)};
 }
 
@@ -53,7 +55,8 @@ void Solver::write_records (Real dt)
     auto const* edge = edges.data();
     auto const spots = to_device(m_rec.spots);
     auto const* spot = spots.data();
-    const Real ball = std::max(Real(0.002), 1.01 * geom[finest_level].CellSize(0));
+    auto add = [=] AMREX_GPU_DEVICE (int m, Real value) { HostDevice::Atomic::Add(&sum[m], double(value)); };
+    const Real ball = std::max(Real(0.002), Real(1.01) * geom[finest_level].CellSize(0));
     const Eos eos = m_eos;
     const Real rmin = m_rho_min, pmin = m_p_min, p0 = m_p0, reach = m_rec.r, z0 = m_rec.z0, z1 = m_plane_z;
     const Real plane = m_plane_z + 1.5 * geom[finest_level].CellSize(2);
@@ -81,7 +84,7 @@ void Solver::write_records (Real dt)
             Box flat = mfi.validbox() & tube;
             flat.setRange(2, kp);
             if (flat.smallEnd(0) <= flat.bigEnd(0) && flat.smallEnd(1) <= flat.bigEnd(1) && kp >= mfi.validbox().smallEnd(2) && kp <= mfi.validbox().bigEnd(2)) {
-                ParallelFor(flat, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                in_double(flat, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     if (!msk(i,j,k) || v(i,j,k) <= 0 || !inside(i, j)) { return; }
                     Real u[NCONS], q[NPRIM];
                     for (int m = 0; m < NCONS; ++m) { u[m] = U(i,j,k,m); }
@@ -89,12 +92,12 @@ void Solver::write_records (Real dt)
                     if (q[QW] <= 0) { return; }
                     const auto mix = eos.mix(q[QY]);
                     const Real T = eos.temperature(q[QRHO], q[QP], q[QY]), flow = q[QRHO] * q[QW] * face * v(i,j,k);
-                    HostDevice::Atomic::Add(&sum[MDOT], flow);
-                    HostDevice::Atomic::Add(&sum[MOMENTUM], flow * q[QW] + (q[QP] - p0) * face * v(i,j,k));
-                    HostDevice::Atomic::Add(&sum[ENTHALPY], flow * ((mix.cv + mix.R) * T + mix.b * q[QP] + Real(0.5) * (q[QU]*q[QU] + q[QV]*q[QV] + q[QW]*q[QW])));
-                    if (q[QW] > 100) { HostDevice::Atomic::Add(&sum[AREA], face * v(i,j,k)); }
-                    HostDevice::Atomic::Add(&sum[GAS_FLOW], flow * q[QY]);
-                    HostDevice::Atomic::Add(&sum[FLOW_T], flow * T);
+                    add(MDOT, flow);
+                    add(MOMENTUM, flow * q[QW] + (q[QP] - p0) * face * v(i,j,k));
+                    add(ENTHALPY, flow * ((mix.cv + mix.R) * T + mix.b * q[QP] + Real(0.5) * (q[QU]*q[QU] + q[QV]*q[QV] + q[QW]*q[QW])));
+                    if (q[QW] > 100) { add(AREA, face * v(i,j,k)); }
+                    add(GAS_FLOW, flow * q[QY]);
+                    add(FLOW_T, flow * T);
                 });
             }
             // The last step's own fluxes through the front faces of the cells weighed below, so the two add up. Rearward is negative.
@@ -102,8 +105,8 @@ void Solver::write_records (Real dt)
             if (can && held.k1 >= front.smallEnd(2) && held.k1 <= front.bigEnd(2)) {
                 front.setRange(2, held.k1);
                 auto const& f = L.flux[2][mfi].const_array();
-                ParallelFor(front, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    if (msk(i,j,k) && held.within(i, j)) { HostDevice::Atomic::Add(&sum[AIR_FLOW], f(i,j,k,UA) * face); }
+                in_double(front, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                    if (msk(i,j,k) && held.within(i, j)) { add(AIR_FLOW, f(i,j,k,UA) * face); }
                 });
             }
             const Box bx = mfi.validbox() & tube;
@@ -111,7 +114,7 @@ void Solver::write_records (Real dt)
             const bool cut = L.cut[mfi];
             const WallCells rub = wall_cells(lev, mfi, dt);
             auto const& who = L.who[mfi].const_array();
-            ops.eval(bx, most, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Real> {
+            auto const each = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Real> {
                 if (!msk(i,j,k) || v(i,j,k) <= 0) { return {Real(0)}; }
                 const Real z = plo[2] + (k + Real(0.5)) * dx[2];
                 Real u[NCONS], q[NPRIM];
@@ -120,15 +123,15 @@ void Solver::write_records (Real dt)
                 int c = -1;
                 for (int n = 0; n < nc; ++n) { if (z >= edge[n] && z < edge[n+1]) { c = n; } }
                 const bool within = inside(i, j);
-                if (held(i, j, k)) { HostDevice::Atomic::Add(&sum[AIR], u[UA] * cell * v(i,j,k)); }
+                if (held(i, j, k)) { add(AIR, u[UA] * cell * v(i,j,k)); }
                 if (within) {
-                    HostDevice::Atomic::Add(&sum[GAS], u[UY] * cell * v(i,j,k));
+                    add(GAS, u[UY] * cell * v(i,j,k));
                     const Real x = plo[0] + (i + Real(0.5)) * dx[0], y = plo[1] + (j + Real(0.5)) * dx[1];
                     for (int n = 0; n < nc; ++n) {
                         auto const& s = spot[n];
                         if ((x-s[0])*(x-s[0]) + (y-s[1])*(y-s[1]) + (z-s[2])*(z-s[2]) > ball * ball) { continue; }
-                        HostDevice::Atomic::Add(&sum[CHAMBERS + 3*n], q[QP] * cell * v(i,j,k));
-                        HostDevice::Atomic::Add(&sum[CHAMBERS + 3*n + 1], cell * v(i,j,k));
+                        add(CHAMBERS + 3*n, q[QP] * cell * v(i,j,k));
+                        add(CHAMBERS + 3*n + 1, cell * v(i,j,k));
                     }
                 }
                 if (cut) {
@@ -137,13 +140,19 @@ void Solver::write_records (Real dt)
                     const int side = 2 * who(i,j,k) + who(i-1,j,k) + who(i+1,j,k) + who(i,j-1,k) + who(i,j+1,k) + who(i,j,k-1) + who(i,j,k+1);
                     if (a > 0 && side <= 0) {
                         const Real un = (q[QU] * f.area[0] + q[QV] * f.area[1] + q[QW] * f.area[2]) / a, heat = f.heat * cell / dt;
-                        HostDevice::Atomic::Add(&sum[FORCE], (wall_pressure(q, un, eos) - p0) * f.area[2] * face - f.still[2] * cell / dt);
-                        HostDevice::Atomic::Add(&sum[HEAT], heat);
-                        if (c >= 0 && within) { HostDevice::Atomic::Add(&sum[CHAMBERS + 3*c + 2], heat); }
+                        add(FORCE, (wall_pressure(q, un, eos) - p0) * f.area[2] * face - f.still[2] * cell / dt);
+                        add(HEAT, heat);
+                        if (c >= 0 && within) { add(CHAMBERS + 3*c + 2, heat); }
                     }
                 }
                 return {within ? q[QP] : Real(0)};
-            });
+            };
+#ifdef AMREX_USE_SYCL
+            Gpu::streamSynchronize();
+            amrex::LoopOnCpu(bx, [&] (int i, int j, int k) { top = std::max(top, amrex::get<0>(each(i, j, k))); });
+#else
+            ops.eval(bx, most, each);
+#endif
         }
         top = std::max(top, amrex::get<0>(most.value(ops)));
     }
@@ -183,7 +192,7 @@ void Solver::bank_heat ()
             auto const& msk = L.mask[mfi].const_array();
             auto const& taken = L.heat[mfi].const_array();
             auto const& who = L.who[mfi].const_array();
-            ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            in_double(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (!msk(i,j,k)) { return; }
                 Real u[NCONS], q[NPRIM];
                 for (int m = 0; m < NCONS; ++m) { u[m] = rub.U(i,j,k,m); }

@@ -6,7 +6,12 @@
 
 int main (int argc, char* argv[])
 {
+#ifdef AMREX_USE_SYCL
+    // The host measures the moving bullet (Geometry.cpp), so it must see the memory the grids are in.
+    amrex::Initialize(argc, argv, true, amrex::MPI_COMM_WORLD, [] { amrex::ParmParse("amrex").add("the_arena_is_managed", 1); });
+#else
     amrex::Initialize(argc, argv);
+#endif
     int status = 0;
     try {
         // Each pass can only extend a level where the one below is already wide enough, so AMReX's default of 4 leaves long thin zones unfinished.

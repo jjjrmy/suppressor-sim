@@ -40,7 +40,7 @@ struct Wall {
         const Real e = std::exp(-KAPPA * B);
         Real u = amrex::min(std::sqrt(re), Real(1.5) + Real(2.2) * std::log1p(re / 6));
         for (int n = 0; n < 4; ++n) {
-            const Real x = KAPPA * u, g = std::exp(x) - 1 - x - 0.5 * x * x;
+            const Real x = KAPPA * u, g = std::exp(x) - 1 - x - amrex::Real(0.5) * x * x;
             const Real y = u + e * (g - x * x * x / 6);
             u -= (u * y - re) / (y + u * (1 + e * KAPPA * g));
         }
@@ -139,7 +139,7 @@ struct WallCells {
         const Real a = std::sqrt(A[0]*A[0] + A[1]*A[1] + A[2]*A[2]);
         if (a < Real(1e-6)) { return; }
         const Real n[3] = {A[0] / a, A[1] / a, A[2] / a};
-        const Real wide = 0.5 * (std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]));
+        const Real wide = amrex::Real(0.5) * (std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]));
         const Real centre = amrex::min(amrex::max((vol - Real(0.5)) / total, -wide), wide);
         Real p[NPRIM], y = amrex::min(vol / (2 * total), wide);
         for (int m = 0; m < NPRIM; ++m) { p[m] = q[m]; }

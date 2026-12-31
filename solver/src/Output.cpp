@@ -26,7 +26,7 @@ Solver::Totals Solver::totals () const
                 if (!msk[b](i,j,k)) { return {0, 0, 0, 0, 0, 0}; }
                 const Real w = v[b](i,j,k) * vol, mass = w * U[b](i,j,k,URHO);
                 return {mass, w * U[b](i,j,k,UE), w * U[b](i,j,k,UMZ), w * U[b](i,j,k,UY),
-                        zlo + (k + 0.5) * dx[2] > plane ? mass : Real(0), w * U[b](i,j,k,UA)};
+                        zlo + (k + Real(0.5)) * dx[2] > plane ? mass : Real(0), w * U[b](i,j,k,UA)};
             });
         t.mass += amrex::get<0>(sum); t.energy += amrex::get<1>(sum); t.mz += amrex::get<2>(sum);
         t.gas += amrex::get<3>(sum); t.above += amrex::get<4>(sum); t.air += amrex::get<5>(sum);
@@ -233,7 +233,9 @@ void Solver::write_slice ()
     const bool swirl = m_wall.on;
     for (int lev = 0; lev <= finest_level; ++lev) {
         auto const& L = m_lev[lev];
-        const int j = geom[lev].CellIndex(RealVect(geom[lev].ProbLo(0), 1e-9, geom[lev].ProbLo(2)).begin())[1];
+        // The row of cells just above the axis. In single precision 1e-9 m is lost beside the grid's edge.
+        const Real above = sizeof(Real) == 8 ? 1e-9 : 1e-6;
+        const int j = geom[lev].CellIndex(RealVect(geom[lev].ProbLo(0), above, geom[lev].ProbLo(2)).begin())[1];
         const double g[3] = {geom[lev].ProbLo(0), geom[lev].ProbLo(2), geom[lev].CellSize(0)};
         for (MFIter mfi(L.U); mfi.isValid(); ++mfi) {
             const Box b = mfi.validbox();

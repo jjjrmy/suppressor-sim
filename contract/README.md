@@ -20,3 +20,5 @@ To update Bench: `node scripts/sim-contract.mjs <this repo>` in its own repo.
 Fields in a `.gcsim` file are only ever added, so every reader has to ignore the ones it doesn't know.
 
 A file is out of date when `solver.can.solver_version` or `solver.bare.solver_version` in its manifest is lower than `solver_version` here. Files without the field are version 1, or 2 when their `solver_commit` is `694a9fd`.
+
+`solver.can.precision` and `solver.bare.precision` are `single` when the run came from a single-precision build of the solver, such as the one for Apple GPUs. A file without the field is `double`. Figures from the two are close but not the same, so compare a file only with files of its own precision.

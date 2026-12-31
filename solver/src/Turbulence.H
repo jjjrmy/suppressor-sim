@@ -20,7 +20,7 @@ struct Turb {
         q[QK] = q[QEPS] = 0;
         if (!on) { return; }
         const amrex::Real s2 = q[QU]*q[QU] + q[QV]*q[QV] + q[QW]*q[QW];
-        const amrex::Real k = 1.5 * intensity * intensity * s2;
+        const amrex::Real k = amrex::Real(1.5) * intensity * intensity * s2;
         q[QK] = k0;
         q[QEPS] = c_mu * k0 * k0 / nut0;
         if (k > k0) {
@@ -34,7 +34,7 @@ struct Turb {
         if (hot <= 0) { return 1; }
         const amrex::Real tg = grad * k * std::sqrt(k) / amrex::max(eps, eps_min);
         const amrex::Real mt2 = 2 * k / c2s;
-        return amrex::min(1 + hot * tg * tg * tg / (0.041 + amrex::max(mt2 - amrex::Real(0.01), amrex::Real(0))), amrex::Real(5));
+        return amrex::min(1 + hot * tg * tg * tg / (amrex::Real(0.041) + amrex::max(mt2 - amrex::Real(0.01), amrex::Real(0))), amrex::Real(5));
     }
     // Eddy viscosity over density; the second bound limits the shear stress in fast strain.
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE

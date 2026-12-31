@@ -36,6 +36,7 @@ It is a zip holding `mimetype` (first, uncompressed, `application/x-ssim`), `man
 | `results.live.can`, `results.sound` | Paths of the files below, when the run has them |
 | `solver.can`, `solver.bare` | The same again with run ID, name, start, end and solver commit |
 | `solver.can.solver_version`, `solver.bare.solver_version` | A number that goes up when the same setup can give different figures, as it was when the run started. Lower than the newest means the file is out of date. What each number changed is in `src/ssim/__init__.py` |
+| `solver.can.precision`, `solver.bare.precision` | `single` or `double`: the floating-point numbers the solver was built with. Missing means `double`. A file is never made from one of each |
 | `solver.front_probe` | The probe behind the `front` pressure trace. `r150_a0` is on the bullet's path |
 | `solver.notes` | Anything a reader should know about the figures |
 

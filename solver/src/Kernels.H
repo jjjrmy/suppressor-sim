@@ -23,7 +23,7 @@ void cons_to_prim (amrex::Real const* U, amrex::Real* q, Eos const& eos,
     q[QV] = U[UMY] / rho;
     q[QW] = U[UMZ] / rho;
     q[QY] = amrex::min(amrex::max(U[UY] / rho, amrex::Real(0)), amrex::Real(1));
-    const amrex::Real ke = 0.5 * rho * (q[QU]*q[QU] + q[QV]*q[QV] + q[QW]*q[QW]);
+    const amrex::Real ke = amrex::Real(0.5) * rho * (q[QU]*q[QU] + q[QV]*q[QV] + q[QW]*q[QW]);
     q[QK] = amrex::max(U[UK] / rho, amrex::Real(0));
     q[QEPS] = amrex::max(U[UEPS] / rho, amrex::Real(0));
     q[QA] = amrex::min(amrex::max(U[UA] / rho, amrex::Real(0)), amrex::Real(1));
@@ -38,7 +38,7 @@ void prim_to_cons (amrex::Real const* q, amrex::Real* U, Eos const& eos) noexcep
     U[UMY] = q[QRHO] * q[QV];
     U[UMZ] = q[QRHO] * q[QW];
     U[UE] = eos.rho_e(q[QRHO], q[QP], q[QY])
-          + 0.5 * q[QRHO] * (q[QU]*q[QU] + q[QV]*q[QV] + q[QW]*q[QW]) + q[QRHO] * q[QK];
+          + amrex::Real(0.5) * q[QRHO] * (q[QU]*q[QU] + q[QV]*q[QV] + q[QW]*q[QW]) + q[QRHO] * q[QK];
     U[UY] = q[QRHO] * q[QY];
     U[UK] = q[QRHO] * q[QK];
     U[UEPS] = q[QRHO] * q[QEPS];
@@ -56,7 +56,7 @@ void hllc (amrex::Real const* l, amrex::Real const* r, int d, amrex::Real* F, Eo
     const Real wl = std::sqrt(l[QRHO]), wr = std::sqrt(r[QRHO]), wi = 1 / (wl + wr);
     const Real un = (wl * l[n] + wr * r[n]) * wi;
     const Real du = r[n] - l[n];
-    const Real c = std::sqrt((wl * cl2 + wr * cr2) * wi + 0.5 * wl * wr * wi * wi * du * du);
+    const Real c = std::sqrt((wl * cl2 + wr * cr2) * wi + amrex::Real(0.5) * wl * wr * wi * wi * du * du);
     const Real SL = amrex::min(l[n] - std::sqrt(cl2), un - c);
     const Real SR = amrex::max(r[n] + std::sqrt(cr2), un + c);
 
@@ -132,9 +132,9 @@ amrex::Real wall_pressure (amrex::Real const* q, amrex::Real un, Eos const& eos)
     const Real rho = q[QRHO] / (1 - eos.mix(q[QY]).b * q[QRHO]);
     const Real c2 = g * q[QP] / rho;
     if (un >= 0) {
-        const Real h = 0.5 * (g + 1) * un;
-        return q[QP] + 0.5 * rho * un * (h + std::sqrt(h * h + 4 * c2));
+        const Real h = amrex::Real(0.5) * (g + 1) * un;
+        return q[QP] + amrex::Real(0.5) * rho * un * (h + std::sqrt(h * h + 4 * c2));
     }
-    const Real x = 1 + 0.5 * (g - 1) * un / std::sqrt(c2);
+    const Real x = 1 + amrex::Real(0.5) * (g - 1) * un / std::sqrt(c2);
     return x > 0 ? q[QP] * std::pow(x, 2 * g / (g - 1)) : Real(0);
 }

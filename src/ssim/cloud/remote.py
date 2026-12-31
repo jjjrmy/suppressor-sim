@@ -34,6 +34,7 @@ PART = ".part"
 PENDING = "_pending"
 AT = re.compile(r"^step \d+ t (\S+) ms")
 SPEED = re.compile(r"wall (\S+) s, (\S+) cell-steps/s")
+PRECISION = re.compile(r"^precision: (\w+)")
 
 
 def binary(gpu: bool) -> Path:
@@ -230,7 +231,7 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str]) -> dict
 
         with contextlib.suppress(ValueError):  # not the main thread
             signal.signal(signal.SIGTERM, stop)
-        last, tail, speed, at = time.time(), [], None, None
+        last, tail, speed, at, precision = time.time(), [], None, None, None
         shown = last
         try:
             for line in process.stdout:
@@ -241,6 +242,8 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str]) -> dict
                     speed = float(m[2])
                 if m := AT.search(line):
                     at = float(m[1])
+                if m := PRECISION.search(line):
+                    precision = m[1]
                 if time.time() - last > SYNC_S:
                     log.flush()
                     live.save(scratch, case)
@@ -268,7 +271,8 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str]) -> dict
         for folder in saved.glob("checkpoint*"):
             shutil.rmtree(folder, ignore_errors=True)
     result = {"status": status, "exit_code": code, "resumed": resume, "wall_s": round(time.time() - started, 1),
-              "cell_steps_per_s": speed, "device": device() if gpu else "cpu", "tail": text[-3000:] if code else ""}
+              "cell_steps_per_s": speed, "device": device() if gpu else "cpu", "tail": text[-3000:] if code else "",
+              **({"precision": precision} if precision else {})}
     # Lets the download be checked before the run is deleted from the volume.
     (case / HASHES).write_text(json.dumps({f.name: sha256(f) for f in sorted(out.iterdir()) if f.is_file()}))
     (case / "result.json").write_text(json.dumps(result, indent=2))
@@ -283,7 +287,8 @@ def _close(case: Path, info: dict, result: dict, text: str) -> None:
 
     wall = info.get("wall_s", 0) + result["wall_s"]
     info |= {"status": result["status"], "wall_s": round(wall, 1), "cost_usd": round(cost(info["gpu"].lower(), wall), 2),
-             "finished": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+             "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+             **({"precision": result["precision"]} if result.get("precision") else {})}
     (case / "run.json").write_text(json.dumps(info, indent=2))
     _commit()
     note(info, cost_usd=info["cost_usd"])

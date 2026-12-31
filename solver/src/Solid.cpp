@@ -8,8 +8,8 @@
 #include <sstream>
 #include <stdexcept>
 
-void Solid::add_sphere (double x, double y, double z, double r) { m_spheres.push_back({x, y, z, r}); }
-void Solid::add_tube (double rin, double rout, double z0, double z1) { m_tubes.push_back({rin, rout, z0, z1}); }
+void Solid::add_sphere (double x, double y, double z, double r) { m_spheres.push_back({amrex::Real(x), amrex::Real(y), amrex::Real(z), amrex::Real(r)}); }
+void Solid::add_tube (double rin, double rout, double z0, double z1) { m_tubes.push_back({amrex::Real(rin), amrex::Real(rout), amrex::Real(z0), amrex::Real(z1)}); }
 
 void Solid::add_stl (std::string const& path, double scale)
 {
@@ -50,11 +50,11 @@ void Solid::add_stl (std::string const& path, double scale)
             c = float(c * scale);
         }
         for (int k = 0; k < 9; k += 3) {
-            m.x0 = std::min(m.x0, double(t[k])); m.x1 = std::max(m.x1, double(t[k]));
-            m.y0 = std::min(m.y0, double(t[k+1])); m.y1 = std::max(m.y1, double(t[k+1]));
+            m.x0 = std::min(m.x0, amrex::Real(t[k])); m.x1 = std::max(m.x1, amrex::Real(t[k]));
+            m.y0 = std::min(m.y0, amrex::Real(t[k+1])); m.y1 = std::max(m.y1, amrex::Real(t[k+1]));
         }
     }
-    m.h = std::max(m.x1 - m.x0, m.y1 - m.y0) / 128 + 1e-12;
+    m.h = std::max(m.x1 - m.x0, m.y1 - m.y0) / 128 + amrex::Real(1e-12);
     m.nx = int((m.x1 - m.x0) / m.h) + 1;
     m.ny = int((m.y1 - m.y0) / m.h) + 1;
     std::vector<std::vector<int>> bins(std::size_t(m.nx) * m.ny);

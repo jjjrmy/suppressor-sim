@@ -32,7 +32,19 @@ cmake -S solver -B solver/build-cuda -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHI
 cmake --build solver/build-cuda -j 8
 ```
 
-GPUs want fewer, bigger boxes than CPUs: add `--set amr.max_grid_size=128 --set amr.grid_eff=0.7` to `make_case.py`.
+For an Apple silicon GPU through Metal (experimental; tried on an M4 Pro with macOS 27.3 and AdaptiveCpp 26.10.0):
+
+```sh
+brew install cmake adaptivecpp
+cmake -S solver -B solver/build-metal -DAMReX_GPU_BACKEND=SYCL -DCMAKE_CXX_COMPILER=$(which acpp)
+cmake --build solver/build-metal -j 8
+```
+
+[AdaptiveCpp](https://adaptivecpp.github.io/) is the compiler here: it turns each kernel into a Metal shader the first time it runs and keeps the result, so a case's first run starts slowly. The binary needs AdaptiveCpp installed to run. AMReX's GPU code for this route is written for Intel's compiler, so `patches/amrex-adaptivecpp.patch` is applied to AMReX in this build only.
+
+**Metal has no double precision, so this build computes in single precision.** Mass is kept to between 1e-7 and 1e-5 instead of 1e-12, and figures differ from the CPU and CUDA builds in their last digits. Put probes inside cells, not on their faces. [VALIDATION.md](VALIDATION.md) says what was checked. `-DAMReX_PRECISION=SINGLE` gives a CPU build the same arithmetic, which tells a rounding difference from a GPU one.
+
+GPUs want fewer, bigger boxes than CPUs: add `--set amr.max_grid_size=128 --set amr.grid_eff=0.7` to `make_case.py`. On Metal that made a 2M-cell case five times faster.
 
 ## Run
 
@@ -81,5 +93,7 @@ The log says what set each time step: the place, its cell size, and the step the
 ## Tests
 
 `python3 solver/tests/run_tests.py [name ...]` runs `sod`, `vacuum`, `sphere`, `standing_shock`, `closed_box`, `restart`, `nose_crossing`, `shoulder`, `drop_zones`, `zones`, `piston_mass`, `piston_shock`, `gap`, `gap_friction`, `couette`, `pipe`, `pipe_heat`, `rifling`, `free_piston`, `free_restart`, `records`, `dye` and `outside_air`.
+
+`SSIM_SOLVER=<binary>` runs them with another binary than `solver/build/ssim_solver`. Add `SSIM_SINGLE=1` for a single-precision build, which loosens the seven checks that expect rounding in double precision.
 
 `python3 solver/tests/jets.py --jobs 2` compares free jets with published measurements (hours). `uv run python solver/tests/fingerprint.py <binary>` hashes three short runs, to show that a refactor changed nothing.

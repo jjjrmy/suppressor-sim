@@ -46,6 +46,18 @@ struct CanCells {
     bool operator() (int i, int j, int k) const noexcept { return k >= k0 && k < k1 && within(i, j); }
 };
 
+// How much of a cell the bullet covers, and sums whose order a GPU varies, need double precision. Metal has none, so there the host runs f.
+template <class F>
+void in_double (amrex::Box const& cells, F const& f)
+{
+#ifdef AMREX_USE_SYCL
+    amrex::Gpu::streamSynchronize();
+    amrex::LoopOnCpu(cells, f);
+#else
+    amrex::ParallelFor(cells, f);
+#endif
+}
+
 class Solver : public amrex::AmrMesh {
 public:
     Solver ();
@@ -92,11 +104,11 @@ public:
     void read_handoff (std::string const& path);
     void build_masks ();
     void build_static_geometry (int lev);
-    void move_geometry (int lev, amrex::Real t0, amrex::Real t1);
+    void move_geometry (int lev, double t0, double t1);
     void measure_static (int lev, int box, amrex::Box const& cells);
     void build_neighborhoods (int lev, int box, amrex::Box const& cells);
     void sync_apertures ();
-    amrex::Box tube_box (int lev, amrex::Real t0, amrex::Real t1) const;
+    amrex::Box tube_box (int lev, double t0, double t1) const;
 
     void build_geometry ();
     // Rebuilds the grids without the zones that are only needed while the bullet is in the can.
@@ -170,11 +182,13 @@ public:
     bool m_has_handoff = false;
     amrex::Real m_muzzle_z = 0, m_bore_r = 0;
 
-    amrex::Real m_time = 0, m_stop = 0, m_cfl = 0.5, m_slice_dt = -1, m_plane_z = 0, m_wall_limit = -1;
+    // The clock and the times it is compared with are double in every build: late in a run a float cannot hold a step of tens of nanoseconds.
+    double m_time = 0, m_stop = 0, m_slice_dt = -1;
+    amrex::Real m_cfl = 0.5, m_plane_z = 0, m_wall_limit = -1;
     int m_max_step = 1000000000, m_diag_int = 100, m_limiter = 1, m_step = 0, m_nslice = 0;
     // Compact 3D output: every m_field_dt up to m_field_switch, then every m_field_dt_late.
     std::vector<amrex::Real> m_field_box;
-    amrex::Real m_field_dt = 4e-5, m_field_dt_late = 2.5e-4, m_field_switch = 1e-3;
+    double m_field_dt = 4e-5, m_field_dt_late = 2.5e-4, m_field_switch = 1e-3;
     int m_field_level = 0, m_nfield = 0;
     // A larger, coarser box around it, written at the same times.
     std::vector<amrex::Real> m_wide_box;
@@ -197,15 +211,16 @@ public:
     std::string m_out = "runs/out";
     std::ofstream m_probe_file, m_diag_file, m_surface_file;
     // A closed cylinder that records the passing sound every m_surf_dt: radius, back, front and point spacing.
-    amrex::Real m_surf_r = 0, m_surf_z0 = 0, m_surf_z1 = 0, m_surf_h = 0.008, m_surf_dt = 5e-6;
-    double m_next_surf = 0;
+    amrex::Real m_surf_r = 0, m_surf_z0 = 0, m_surf_z1 = 0, m_surf_h = 0.008;
+    double m_surf_dt = 5e-6, m_next_surf = 0;
     std::vector<std::array<double, 7>> m_surf;
     amrex::Gpu::DeviceVector<SurfacePoint> m_surf_cells;
     // Live values every dt: chambers are z ranges ahead of the muzzle inside radius r; z0 is the can's rear face.
     struct Record {
         bool on = false, can = false;
         // front: outside air is weighed up to here. It lies behind any front vents, so what they let back in can't pass for an intake.
-        amrex::Real dt = 5e-6, r = 0.025, z0 = 0, front = 0;
+        double dt = 5e-6;
+        amrex::Real r = 0.025, z0 = 0, front = 0;
         std::vector<std::string> names;
         std::vector<amrex::Real> edges;
         // The roomiest point of each chamber; pressure is averaged over the 2 mm around it.
@@ -217,5 +232,5 @@ public:
     std::vector<double> m_bins;
     double m_next_rec = 0;
     std::vector<std::pair<std::string, std::ofstream>> m_tables;
-    amrex::Real m_slice_late = -1, m_slice_switch = 1e30;
+    double m_slice_late = -1, m_slice_switch = 1e30;
 };

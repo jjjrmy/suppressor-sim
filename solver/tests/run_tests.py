@@ -1,5 +1,9 @@
-"""Solver test cases: python3 run_tests.py [name ...]"""
+"""Solver test cases: python3 run_tests.py [name ...]
+
+SSIM_SOLVER picks another binary than build/ssim_solver, and SSIM_SINGLE=1 says it was built in single precision.
+"""
 import csv
+import os
 import resource
 import subprocess
 import sys
@@ -11,9 +15,16 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
 from slices import FIELDS, axis_line, read_field, read_slice  # noqa: E402
 
-EXE = HERE.parent / "build" / "ssim_solver"
+EXE = Path(os.environ.get("SSIM_SOLVER", HERE.parent / "build" / "ssim_solver")).resolve()
 OUT = HERE.parent / "runs" / "tests"
 G, R = 1.4, 287.05
+
+
+def rounding(bound):
+    """The bound on what should be conserved to rounding. Single precision held 4e-5 at worst, so 1e-4 is its bound in every check."""
+    return 1e-4 if os.environ.get("SSIM_SINGLE") else bound
+
+
 RESULTS = []
 
 
@@ -193,7 +204,7 @@ def test_closed_box():
     out, d = sphere_case(32, "closed_box", amr__max_level=2, refine__zones=["a", "b"], refine__a__sphere=[0, 0, 0, 0.07],
                          refine__a__level=1, refine__b__box=[-0.03, -0.03, -0.05, 0.03, 0.02, 0.05], refine__b__level=2)
     m, e = (np.ptp(d[k]) / d[k][0] for k in ("mass_kg", "energy_J"))
-    check("Closed box with cut cells and 3 levels keeps mass and energy", m < 1e-11 and e < 1e-11 and d["fixes"][-1] == 0,
+    check("Closed box with cut cells and 3 levels keeps mass and energy", m < rounding(1e-11) and e < rounding(1e-11) and d["fixes"][-1] == 0,
           "relative drift: mass %.1e, energy %.1e" % (m, e))
 
 
@@ -293,7 +304,7 @@ def test_dye():
     drift = np.ptp(d["outside_air_kg"]) / d["outside_air_kg"][0]
     _, e = sphere_case(32, "dye_all", **args, init__b__A=1)
     whole = np.abs(e["outside_air_kg"] / e["mass_kg"] - 1).max()
-    check("Outside air is conserved and stays between none and all", drift < 1e-11 and whole < 1e-11 and share.min() > -1e-3 and share.max() < 1.001 and share.min() < 0.5,
+    check("Outside air is conserved and stays between none and all", drift < rounding(1e-11) and whole < rounding(1e-11) and share.min() > -1e-3 and share.max() < 1.001 and share.min() < 0.5,
           "drift %.1e, all dyed off by %.1e, share on the mid-plane %.2e to 1%+.1e" % (drift, whole, share.min(), share.max() - 1))
 
 
@@ -344,7 +355,7 @@ def test_nose_crossing():
                    bullet__outline_s=[0, 0, 0.01, 0.01], bullet__outline_r=[0, 0.0045, 0.0045, 0],
                    bullet__t=[0, 1], bullet__z=[0.0125, 320.0125], bullet__v=[320, 320], run__stop_time=1e-4)
         drift = np.abs(d["mass_kg"] / d["mass_kg"][0] - 1).max()
-        ok = ok and d["fixes"][-1] == 0 and drift < 1e-12
+        ok = ok and d["fixes"][-1] == 0 and drift < rounding(1e-12)
         parts.append("%.1e and %d fixes" % (drift, d["fixes"][-1]))
     check("Bullet nose crosses level boundaries (3 grid offsets)", ok, "mass drift " + ", ".join(parts))
 
@@ -361,7 +372,7 @@ def test_shoulder():
                    bullet__outline_s=[0, 0, 0.006, 0.009, 0.012, 0.012], bullet__outline_r=[0, 0.0045, 0.0045, 0.0038, 0.002, 0],
                    bullet__t=[0, 1], bullet__z=[0.0165, 320.0165], bullet__v=[320, 320], run__stop_time=7e-5)
         drift = np.abs(d["mass_kg"] / d["mass_kg"][0] - 1).max()
-        ok = ok and d["fixes"][-1] == 0 and drift < 1e-12
+        ok = ok and d["fixes"][-1] == 0 and drift < rounding(1e-12)
         parts.append("%.1e and %d fixes" % (drift, d["fixes"][-1]))
     check("Bullet shoulder in a tight ring at a level boundary", ok, "mass drift " + ", ".join(parts))
 
@@ -431,7 +442,7 @@ def test_piston_mass():
         _, base, q = axis_line(last_slice(out))
         ahead, L1, L0 = q["z"] > base + 0.021, 0.1152 - base - 0.02, 0.1152 - 0.05
         pv.append(q["p"][ahead].mean() / 101325 / (L0 / L1) ** G - 1)
-    check("Piston in a closed tube keeps mass (8/16/24 cells)", max(err) < 1e-11, "relative error %.1e %.1e %.1e" % tuple(err))
+    check("Piston in a closed tube keeps mass (8/16/24 cells)", max(err) < rounding(1e-11), "relative error %.1e %.1e %.1e" % tuple(err))
     check("Piston compression against pV^1.4", abs(pv[-1]) < 0.05, "mean pressure off by " + " ".join("%.2f%%" % (100 * v) for v in pv))
 
 
@@ -577,7 +588,7 @@ def test_rifling():
         rows.append((way, turn[open_].min(), turn[open_].max(), d["mz_Ns"][-1] / d["mass_kg"][-1], d["mass_kg"][-1] / d["mass_kg"][0] - 1))
     plain, right, left = rows
     check("Rifling turns the gas with the grooves", abs(plain[2]) < 1e-3 and 0.05 < right[2] < 1.05 and abs(right[2] + left[1]) < 0.02
-          and right[3] < plain[3] * 1.001 and max(abs(r[4]) for r in rows) < 1e-12,
+          and right[3] < plain[3] * 1.001 and max(abs(r[4]) for r in rows) < rounding(1e-12),
           "; ".join("twist %+d: turning %.3f to %.3f of the grooves' rate, %.2f m/s left, mass %+.0e" % r for r in rows))
 
 

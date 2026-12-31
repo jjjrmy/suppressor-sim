@@ -317,7 +317,8 @@ def _finish(folder: Path, run: dict, result: dict) -> None:
     run |= {"status": result["status"], "wall_s": round(run["wall_s"] + seconds, 1),
             "cost_usd": round(run["cost_usd"] + spend.cost(gpu, seconds), 2),
             "cell_steps_per_s": result.get("cell_steps_per_s"), "device": result.get("device"),
-            "finished": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            **({"precision": result["precision"]} if result.get("precision") else {})}
     case.save(folder, run)
     spend.record(run["name"], gpu, seconds, result["status"])
     if result.get("tail"):

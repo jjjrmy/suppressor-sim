@@ -6,7 +6,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-set(AMReX_GPU_BACKEND NONE CACHE STRING "NONE for CPU, CUDA for NVIDIA GPUs")
+set(AMReX_GPU_BACKEND NONE CACHE STRING "NONE for CPU, CUDA for NVIDIA GPUs, SYCL for Apple GPUs (with AdaptiveCpp as the compiler)")
 option(AMReX_OMP "OpenMP threading (CPU builds)" ON)
 option(AMReX_MPI "MPI" OFF)
 
@@ -19,8 +19,18 @@ if(AMReX_GPU_BACKEND STREQUAL "CUDA")
   set(AMReX_OMP OFF)
 endif()
 
+if(AMReX_GPU_BACKEND STREQUAL "SYCL")
+  # Metal has no double precision.
+  set(AMReX_PRECISION SINGLE CACHE STRING "" FORCE)
+  set(AMReX_OMP OFF)
+  # With C++20 modules on, Homebrew's LLVM headers and the macOS SDK each leave INFINITY and FLT_MAX to the other.
+  add_compile_options(-fno-cxx-modules)
+  # AMReX's SYCL code is written for Intel's compiler; the patch lets AdaptiveCpp build it and run it on Metal.
+  set(amrex_patch PATCH_COMMAND git apply ${CMAKE_CURRENT_SOURCE_DIR}/patches/amrex-adaptivecpp.patch UPDATE_DISCONNECTED 1)
+endif()
+
 set(AMReX_SPACEDIM 3)
-set(AMReX_PRECISION DOUBLE)
+set(AMReX_PRECISION DOUBLE CACHE STRING "DOUBLE, or SINGLE for a GPU without double precision")
 # The solver builds its own cut cells: AMReX's cannot move or hold several thin walls per cell.
 set(AMReX_EB OFF)
 set(AMReX_FORTRAN OFF)
@@ -34,6 +44,7 @@ FetchContent_Declare(
   amrex
   GIT_REPOSITORY https://github.com/AMReX-Codes/amrex.git
   GIT_TAG db5d6cd20249c0a559d10361e5b5c05d45b3e9eb # 26.12
+  ${amrex_patch}
 )
 FetchContent_MakeAvailable(amrex)
 

@@ -26,7 +26,7 @@ cd rom && npm ci && npm test
 
 The Python tests take a few minutes. They need no GPU, no Modal account and no real can.
 
-Every pull request runs these on GitHub's runners and builds the CPU solver on Linux ([ci.yml](.github/workflows/ci.yml)).
+Every pull request runs these on GitHub's runners, builds the CPU solver on Linux and macOS, and compiles the Metal build ([ci.yml](.github/workflows/ci.yml)).
 
 Building the solver is described in [solver/README.md](solver/README.md). Full 3D runs and the solver's own tests are meant for a rented GPU ([docs/modal.md](docs/modal.md)) and cost money. You don't need to pay for them to contribute: say in the pull request what you couldn't run, and a maintainer will.
 

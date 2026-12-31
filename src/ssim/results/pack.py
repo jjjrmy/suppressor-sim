@@ -296,7 +296,7 @@ def pack(can: Run, bare: Run, name: str | None = None) -> tuple[bytes, dict]:
               "mounts": [m["name"] for m in mount.get("stack", [])] if isinstance(mount, dict) else [],
               "front_probe": probes["front"],
               **{k: {"run_id": run_id_of(r), **{f: r.info[f] for f in ("name", "case", "gpu", "started", "finished", "wall_s", "cost_usd", "solver_commit") if f in r.info},
-                      "solver_version": solver_version(r.info)}
+                      "solver_version": solver_version(r.info), "precision": r.precision}
                  for k, r in (("can", can), ("bare", bare))}}
     if can.mode == "bullet":
         solver["bullet"] = {"can": bullet_motion(can), "bare": bullet_motion(bare)}

@@ -1,0 +1,474 @@
+diff --git a/Src/AmrCore/AMReX_TagBox.cpp b/Src/AmrCore/AMReX_TagBox.cpp
+index 2955d82..e6cad40 100644
+--- a/Src/AmrCore/AMReX_TagBox.cpp
++++ b/Src/AmrCore/AMReX_TagBox.cpp
+@@ -675,7 +675,21 @@ TagBoxArray::collate (Gpu::PinnedVector<IntVect>& TheGlobalCollateSpace) const
+     Gpu::PinnedVector<IntVect> TheLocalCollateSpace;
+ #ifdef AMREX_USE_GPU
+     if (Gpu::inLaunchRegion()) {
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++        // The device version counts in sub-groups, which AdaptiveCpp lacks: read a host copy, in the CPU version's order.
++        for (MFIter fai(*this); fai.isValid(); ++fai) {
++            Box const& bx = fai.fabbox();
++            Gpu::PinnedVector<char> h(bx.numPts());
++            Gpu::dtoh_memcpy(h.data(), (*this)[fai].dataPtr(), h.size());
++            Array4<char const> arr(h.data(), amrex::begin(bx), amrex::end(bx), 1);
++            AMREX_LOOP_3D(bx,i,j,k,
++            {
++                if (arr(i,j,k) != TagBox::CLEAR) { TheLocalCollateSpace.push_back(IntVect(AMREX_D_DECL(i,j,k))); }
++            });
++        }
++#else
+         local_collate_gpu(TheLocalCollateSpace);
++#endif
+     } else
+ #endif
+     {
+diff --git a/Src/Base/AMReX_GpuAtomic.H b/Src/Base/AMReX_GpuAtomic.H
+index fe5cecc..f8da900 100644
+--- a/Src/Base/AMReX_GpuAtomic.H
++++ b/Src/Base/AMReX_GpuAtomic.H
+@@ -9,6 +9,17 @@
+ #include <type_traits>
+ #include <utility>
+ 
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++// AdaptiveCpp compiles a kernel once for host and device, and its atomics work on both, so this file takes its device branches.
++#pragma push_macro("AMREX_IF_ON_DEVICE")
++#pragma push_macro("AMREX_IF_ON_HOST")
++#undef AMREX_IF_ON_DEVICE
++#undef AMREX_IF_ON_HOST
++#define AMREX_IF_ON_DEVICE(CODE) { AMREX_IMPL_STRIP_PARENS(CODE) }
++#define AMREX_IF_ON_HOST(CODE) {}
++#define __SYCL_DEVICE_ONLY__ 1
++#endif
++
+ #if defined(AMREX_USE_CUDA) && defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 600)
+ #error "AMReX requires CUDA compute capability 6.0 or newer"
+ #endif
+@@ -754,4 +765,10 @@ namespace Gpu {
+ #endif
+ 
+ }
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++#undef __SYCL_DEVICE_ONLY__
++#pragma pop_macro("AMREX_IF_ON_HOST")
++#pragma pop_macro("AMREX_IF_ON_DEVICE")
++#endif
++
+ #endif
+diff --git a/Src/Base/AMReX_GpuDevice.cpp b/Src/Base/AMReX_GpuDevice.cpp
+index ef5bcc2..4aaa0a8 100644
+--- a/Src/Base/AMReX_GpuDevice.cpp
++++ b/Src/Base/AMReX_GpuDevice.cpp
+@@ -815,7 +815,10 @@ Device::initialize_gpu (bool minimal)
+         InitializeGraph(graph_size);
+     }
+ 
+-#ifdef AMREX_USE_SYCL
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++    // Reductions keep one partial result per device thread, so this is how many threads they may use.
++    max_blocks_per_launch = 65536;
++#elif defined(AMREX_USE_SYCL)
+     // max_blocks_per_launch = 100000; // xxxxx SYCL todo
+ #else
+     max_blocks_per_launch = 4 * numMultiProcessors() * maxThreadsPerMultiProcessor() / AMREX_GPU_MAX_THREADS;
+@@ -1542,6 +1545,10 @@ bool isStreamActive (gpuStream_t s)
+     return cudaStreamQuery(s) != cudaSuccess;
+ #elif defined(AMREX_USE_HIP)
+     return hipStreamQuery(s) != hipSuccess;
++#elif defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++    // AdaptiveCpp cannot ask whether a queue is empty, so empty it.
++    s.queue->wait();
++    return false;
+ #elif defined(AMREX_USE_SYCL)
+     return ! s.queue->ext_oneapi_empty();
+ #endif
+diff --git a/Src/Base/AMReX_GpuLaunchFunctsG.H b/Src/Base/AMReX_GpuLaunchFunctsG.H
+index dd06706..9344c9b 100644
+--- a/Src/Base/AMReX_GpuLaunchFunctsG.H
++++ b/Src/Base/AMReX_GpuLaunchFunctsG.H
+@@ -97,6 +97,13 @@ namespace detail {
+         return call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, handler);
+     }
+ 
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++// AdaptiveCpp optimizes a kernel again when it first runs, and cannot turn vector instructions into Metal shader code.
++#define AMREX_ACPP_NO_VECTORIZE _Pragma("clang loop vectorize(disable)")
++#else
++#define AMREX_ACPP_NO_VECTORIZE
++#endif
++
+     // call_f_intvect_ncomp
+ 
+     template <typename F, typename T, int dim>
+@@ -104,6 +111,7 @@ namespace detail {
+     auto call_f_intvect_ncomp (F const& f, IntVectND<dim> iv, T ncomp)
+         noexcept -> decltype(call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, 0))
+     {
++        AMREX_ACPP_NO_VECTORIZE
+         for (T n = 0; n < ncomp; ++n) {
+             call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, n);
+         }
+@@ -116,6 +124,7 @@ namespace detail {
+     auto call_f_intvect_ncomp_engine (F const& f, IntVectND<dim> iv, T ncomp, RandomEngine engine)
+         noexcept -> decltype(call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, 0, engine))
+     {
++        AMREX_ACPP_NO_VECTORIZE
+         for (T n = 0; n < ncomp; ++n) {
+             call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, n, engine);
+         }
+@@ -128,6 +137,7 @@ namespace detail {
+     auto call_f_intvect_ncomp_handler (F const& f, IntVectND<dim> iv, T ncomp, Gpu::Handler const&)
+         noexcept -> decltype(call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, 0))
+     {
++        AMREX_ACPP_NO_VECTORIZE
+         for (T n = 0; n < ncomp; ++n) {
+             call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, n);
+         }
+@@ -138,6 +148,7 @@ namespace detail {
+     auto call_f_intvect_ncomp_handler (F const& f, IntVectND<dim> iv, T ncomp, Gpu::Handler const& handler)
+         noexcept -> decltype(call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, 0, Gpu::Handler{}))
+     {
++        AMREX_ACPP_NO_VECTORIZE
+         for (T n = 0; n < ncomp; ++n) {
+             call_f_intvect_inner(std::make_index_sequence<dim>(), f, iv, n, handler);
+         }
+diff --git a/Src/Base/AMReX_GpuPrint.H b/Src/Base/AMReX_GpuPrint.H
+index 4052400..a31ceae 100644
+--- a/Src/Base/AMReX_GpuPrint.H
++++ b/Src/Base/AMReX_GpuPrint.H
+@@ -8,7 +8,9 @@
+ #  include <sycl/sycl.hpp>
+ #endif
+ 
+-#if defined(AMREX_USE_SYCL)
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++#  define AMREX_DEVICE_PRINTF(...) ((void)0);
++#elif defined(AMREX_USE_SYCL)
+ #  define AMREX_DEVICE_PRINTF(...) \
+       sycl::ext::oneapi::experimental::printf(__VA_ARGS__);
+ #elif defined(AMREX_USE_CUDA)
+diff --git a/Src/Base/AMReX_Math.H b/Src/Base/AMReX_Math.H
+index 3966931..73ffb3a 100644
+--- a/Src/Base/AMReX_Math.H
++++ b/Src/Base/AMReX_Math.H
+@@ -450,8 +450,10 @@ double powi (double x, int n) noexcept
+ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+ std::uint32_t umulhi32 (std::uint32_t a, std::uint32_t b)
+ {
+-#if defined(AMREX_USE_SYCL)
++#if defined(AMREX_USE_SYCL) && !defined(__ADAPTIVECPP__)
+     return sycl::mul_hi(a,b);
++#elif defined(AMREX_USE_SYCL)
++    return std::uint32_t((std::uint64_t(a) * std::uint64_t(b)) >> 32);
+ #else
+     AMREX_IF_ON_DEVICE(( return __umulhi(a, b); ))
+     AMREX_IF_ON_HOST((
+@@ -464,8 +466,10 @@ std::uint32_t umulhi32 (std::uint32_t a, std::uint32_t b)
+ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+ std::uint64_t umulhi (std::uint64_t a, std::uint64_t b)
+ {
+-#if defined(AMREX_USE_SYCL)
++#if defined(AMREX_USE_SYCL) && !defined(__ADAPTIVECPP__)
+     return sycl::mul_hi(a,b);
++#elif defined(AMREX_USE_SYCL)
++    return std::uint64_t((amrex::UInt128_t(a) * amrex::UInt128_t(b)) >> 64);
+ #else
+     AMREX_IF_ON_DEVICE(( return __umul64hi(a, b); ))
+     AMREX_IF_ON_HOST((
+diff --git a/Src/Base/AMReX_ParReduce.H b/Src/Base/AMReX_ParReduce.H
+index c5c814b..f262400 100644
+--- a/Src/Base/AMReX_ParReduce.H
++++ b/Src/Base/AMReX_ParReduce.H
+@@ -309,7 +309,40 @@ struct ParReduceComp
+         for (auto& x : r) { for_each_init<0, RT, Ops...>(x); }
+         if (nlocal == 0 || ncomp <= 0) { return r; }
+ 
+-#ifdef AMREX_USE_GPU
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++        // AdaptiveCpp has no sub-groups to combine results in: each device thread keeps its own, and the host combines them in order.
++        const int maxthr = std::max(1, int(Gpu::Device::maxBlocksPerLaunch()) / ncomp);
++        Gpu::DeviceVector<RT> dpart(std::size_t(maxthr)*ncomp);
++        Gpu::PinnedVector<RT> hpart(dpart.size());
++        RT* ppart = dpart.data();
++        for (int L = 0; L < nlocal; ++L) {
++            Box b = fa.box(fa.IndexArray()[L]);
++            if (!b.ok()) { continue; }
++            const BoxIndexer indexer(amrex::grow(b,nghost));
++            const int nthr = int(std::min<Long>(Long(indexer.numPts()), Long(maxthr)));
++            amrex::ParallelFor(nthr*ncomp, [=] AMREX_GPU_DEVICE (int idx) noexcept
++            {
++                const int n = idx / nthr;
++                RT t;
++                for_each_init<0, RT, Ops...>(t);
++                for (auto icell = BoxIndexer::UInt(idx - n*nthr); icell < indexer.numPts(); icell += BoxIndexer::UInt(nthr)) {
++                    auto [i, j, k] = indexer(icell);
++                    for_each_local<0, RT, Ops...>(t, f(L,i,j,k,n));
++                }
++                ppart[idx] = t;
++            });
++            Gpu::dtoh_memcpy_async(hpart.data(), ppart, sizeof(RT)*nthr*ncomp);
++            Gpu::streamSynchronize();
++            for (int n = 0; n < ncomp; ++n) {
++                // In pairs, because adding many like values to one running sum rounds the same way every time.
++                RT* part = hpart.data() + n*nthr;
++                for (int stride = 1; stride < nthr; stride *= 2) {
++                    for (int t = 0; t + stride < nthr; t += 2*stride) { for_each_local<0, RT, Ops...>(part[t], part[t+stride]); }
++                }
++                for_each_local<0, RT, Ops...>(r[PerBox ? L*ncomp+n : n], part[0]);
++            }
++        }
++#elif defined(AMREX_USE_GPU)
+         // Block b works on component n = b/nb1 of local box L and stores its
+         // partial result in slot b, so each key's slots are contiguous.  Box L
+         // owns blocks [hoff[L],hoff[L+1]) of every component.
+diff --git a/Src/Base/AMReX_Reduce.H b/Src/Base/AMReX_Reduce.H
+index b7a1d77..b943d03 100644
+--- a/Src/Base/AMReX_Reduce.H
++++ b/Src/Base/AMReX_Reduce.H
+@@ -249,6 +249,13 @@ std::pair<N,N> chunks_1d (N n)
+         P().parallel_update(amrex::get<Idx>(d), amrex::get<Idx>(s), h);
+     }
+ 
++#if defined(__ADAPTIVECPP__)
++    // The launch that covers many boxes at once combines results in sub-groups, which AdaptiveCpp lacks.
++    inline constexpr bool one_box_per_launch = true;
++#else
++    inline constexpr bool one_box_per_launch = false;
++#endif
++
+     template <std::size_t Idx, typename T, typename P, typename P1, typename... Ps>
+     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+     void for_each_parallel (T& d, T const& s, Gpu::Handler const& h)
+@@ -359,7 +366,7 @@ struct ReduceOpMin
+ 
+     template <typename T>
+     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+-    void local_update (T& d, T const& s) const noexcept { d = amrex::min(d,s); }
++    void local_update (T& d, T const& s) const noexcept { if (s < d) { d = s; } }
+ 
+     template <typename T>
+     requires (std::numeric_limits<T>::is_specialized)
+@@ -393,7 +400,7 @@ struct ReduceOpMax
+ 
+     template <typename T>
+     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+-    void local_update (T& d, T const& s) const noexcept { d = amrex::max(d,s); }
++    void local_update (T& d, T const& s) const noexcept { if (d < s) { d = s; } }
+ 
+     template <typename T>
+     requires (std::numeric_limits<T>::is_specialized)
+@@ -794,6 +801,36 @@ public:
+         const BoxIndexerND<dim> indexer(box);
+         using UInt = typename BoxIndexerND<dim>::UInt;
+         IndexTypeND<dim> ixtype = box.ixType();
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++        // AdaptiveCpp has no sub-groups to combine results in, so each device thread keeps its own and value() combines them.
++        {
++            const int nold = nblocks;
++            const int nthr = static_cast<int>(std::min<Long>(box.numPts(), reduce_data.maxBlocks()));
++            reduce_data.updateMaxStreamIndex(stream);
++            amrex::ParallelFor(nthr, [=] AMREX_GPU_DEVICE (int t) noexcept
++            {
++                ReduceTuple r;
++                Reduce::detail::for_each_init<0, ReduceTuple, Ps...>(r);
++                for (UInt icell = UInt(t); icell < indexer.numPts(); icell += UInt(nthr)) {
++                    auto iv = indexer.intVect(icell);
++                    amrex::ignore_unused(f,ncomp,ixtype);
++                    if constexpr (std::is_same_v<Reduce::detail::iterate_box,Tag>) {
++                        auto pr = Reduce::detail::call_f_intvect_box(f, iv, ixtype);
++                        Reduce::detail::for_each_local<0, ReduceTuple, Ps...>(r, pr);
++                    } else {
++                        for (int n = 0; n < ncomp; ++n) {
++                            auto pr = Reduce::detail::call_f_intvect_n(f, iv, n);
++                            Reduce::detail::for_each_local<0, ReduceTuple, Ps...>(r, pr);
++                        }
++                    }
++                }
++                if (t < nold) { Reduce::detail::for_each_local<0, ReduceTuple, Ps...>(r, dp[t]); }
++                dp[t] = r;
++            });
++            nblocks = std::max(nblocks, nthr);
++            return;
++        }
++#endif
+         constexpr int nitems_per_thread = 4;
+         Long nblocks_ec = (box.numPts() + nitems_per_thread*AMREX_GPU_MAX_THREADS-1)
+             / (nitems_per_thread*AMREX_GPU_MAX_THREADS);
+@@ -858,7 +895,7 @@ public:
+         const int nboxes = mf.local_size();
+         if (nboxes == 0) {
+             return;
+-        } else if (!mf.isFusingCandidate()) {
++        } else if (!mf.isFusingCandidate() || Reduce::detail::one_box_per_launch) {
+             for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+                 Box const& b = amrex::grow(mfi.validbox(), nghost);
+                 const int li = mfi.LocalIndex();
+@@ -886,7 +923,7 @@ public:
+ 
+         if (nboxes == 0) {
+             return;
+-        } else if (!mf.isFusingCandidate()) {
++        } else if (!mf.isFusingCandidate() || Reduce::detail::one_box_per_launch) {
+             for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+                 Box const& b = amrex::grow(mfi.validbox(), nghost);
+                 const int li = mfi.LocalIndex();
+@@ -938,6 +975,27 @@ public:
+         auto const& stream = Gpu::gpuStream();
+         auto dp = reduce_data.devicePtr(stream);
+         int& nblocks = reduce_data.nBlocks(stream);
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++        // As in eval_box: one partial result per device thread.
++        {
++            const int nold = nblocks;
++            const int nthr = static_cast<int>(std::min<Long>(Long(n), reduce_data.maxBlocks()));
++            reduce_data.updateMaxStreamIndex(stream);
++            amrex::ParallelFor(nthr, [=] AMREX_GPU_DEVICE (int t) noexcept
++            {
++                ReduceTuple r;
++                Reduce::detail::for_each_init<0, ReduceTuple, Ps...>(r);
++                for (Long i = t; i < Long(n); i += nthr) {
++                    auto pr = f(N(i));
++                    Reduce::detail::for_each_local<0, ReduceTuple, Ps...>(r, pr);
++                }
++                if (t < nold) { Reduce::detail::for_each_local<0, ReduceTuple, Ps...>(r, dp[t]); }
++                dp[t] = r;
++            });
++            nblocks = amrex::max(nblocks, nthr);
++            return;
++        }
++#endif
+         constexpr int nitems_per_thread = 4;
+         Long nblocks_ec_long = (Long(n) + nitems_per_thread*AMREX_GPU_MAX_THREADS-1)
+             / (nitems_per_thread*AMREX_GPU_MAX_THREADS);
+@@ -996,7 +1054,27 @@ public:
+         auto const& stream = Gpu::gpuStream();
+         auto dp = reduce_data.devicePtr();
+         auto const& nblocks = reduce_data.nBlocks();
+-#if defined(AMREX_USE_SYCL)
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++        if (true) {
++            // Every device thread left its own partial result, on every stream used.
++            const int maxblocks = reduce_data.maxBlocks();
++            Reduce::detail::for_each_init<0, ReduceTuple, Ps...>(*hp);
++            Gpu::PinnedVector<ReduceTuple> tmp(maxblocks);
++            for (int istream = 0, nstreams = nblocks.size(); istream < nstreams; ++istream) {
++                const int N = nblocks[istream];
++                if (N == 0) { continue; }
++                Gpu::dtoh_memcpy_async(tmp.data(), dp+istream*maxblocks, sizeof(ReduceTuple)*N);
++                Gpu::streamSynchronize();
++                // In pairs, because adding many like values to one running sum rounds the same way every time.
++                for (int stride = 1; stride < N; stride *= 2) {
++                    for (int i = 0; i + stride < N; i += 2*stride) {
++                        Reduce::detail::for_each_local<0, ReduceTuple, Ps...>(tmp[i], tmp[i+stride]);
++                    }
++                }
++                Reduce::detail::for_each_local<0, ReduceTuple, Ps...>(*hp, tmp[0]);
++            }
++        } else
++#elif defined(AMREX_USE_SYCL)
+         if (reduce_data.maxStreamIndex() == 0 && nblocks[0] <= 4096) {
+             const int N = nblocks[0];
+             if (N == 0) {
+@@ -1178,6 +1256,13 @@ std::pair<T,T> MinMax (N n, F const& f)
+ template <typename T, std::integral N, typename P>
+ bool AnyOf (N n, T const* v, P const& pred)
+ {
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++    // The launch below combines results in sub-groups, which AdaptiveCpp lacks.
++    ReduceOps<ReduceOpLogicalOr> ops;
++    ReduceData<int> any(ops);
++    ops.eval(n, any, [=] AMREX_GPU_DEVICE (N i) noexcept -> GpuTuple<int> { return {pred(v[i]) ? 1 : 0}; });
++    return amrex::get<0>(any.value(ops)) != 0;
++#endif
+     Gpu::LaunchSafeGuard lsg(true);
+     Gpu::DeviceScalar<int> ds(0);
+     int* dp = ds.dataPtr();
+@@ -1236,6 +1321,15 @@ bool AnyOf (N n, T const* v, P const& pred)
+ template <typename P, int dim>
+ bool AnyOf (BoxND<dim> const& box, P const& pred)
+ {
++#if defined(AMREX_USE_SYCL) && defined(__ADAPTIVECPP__)
++    // The launch below combines results in sub-groups, which AdaptiveCpp lacks.
++    ReduceOps<ReduceOpLogicalOr> ops;
++    ReduceData<int> any(ops);
++    ops.eval(box, any, [=] AMREX_GPU_DEVICE (BoxND<dim> const& b) noexcept -> GpuTuple<int> {
++        return {amrex::detail::call_f_intvect(pred, b.smallEnd()) ? 1 : 0};
++    });
++    return amrex::get<0>(any.value(ops)) != 0;
++#endif
+     Gpu::LaunchSafeGuard lsg(true);
+     Gpu::DeviceScalar<int> ds(0);
+     int* dp = ds.dataPtr();
+diff --git a/Src/Base/oneapi/mkl/rng.hpp b/Src/Base/oneapi/mkl/rng.hpp
+new file mode 100644
+index 0000000..aa418a4
+--- /dev/null
++++ b/Src/Base/oneapi/mkl/rng.hpp
+@@ -0,0 +1,19 @@
++// Stand-in for oneMKL's random numbers, which AdaptiveCpp does not have: amrex::Random* does not work in this build.
++#ifndef AMREX_ONEMKL_RNG_STUB_H_
++#define AMREX_ONEMKL_RNG_STUB_H_
++#include <sycl/sycl.hpp>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++
++namespace oneapi::mkl::rng {
++    struct philox4x32x10 { philox4x32x10 (sycl::queue&, std::uint64_t) {} };
++    template <typename T> struct uniform {};
++    template <typename T> struct gaussian { gaussian (T, T) {} };
++    template <typename D, typename E, typename T>
++    sycl::event generate (D const&, E&, std::int64_t, T*) {
++        std::fputs("amrex: random numbers are not available with AdaptiveCpp\n", stderr);
++        std::abort();
++    }
++}
++#endif
+diff --git a/Src/Base/oneapi/mkl/rng/device.hpp b/Src/Base/oneapi/mkl/rng/device.hpp
+new file mode 100644
+index 0000000..acedb07
+--- /dev/null
++++ b/Src/Base/oneapi/mkl/rng/device.hpp
+@@ -0,0 +1,24 @@
++// Stand-in for oneMKL's device random numbers, which AdaptiveCpp does not have: every draw is zero.
++#ifndef AMREX_ONEMKL_RNG_DEVICE_STUB_H_
++#define AMREX_ONEMKL_RNG_DEVICE_STUB_H_
++#include <sycl/sycl.hpp>
++#include <cstddef>
++#include <cstdint>
++
++namespace oneapi::mkl::rng::device {
++    template <int = 1> struct philox4x32x10 {};
++    template <typename E> struct engine_accessor {
++        E load (std::size_t) const { return {}; }
++        void store (E, std::size_t) const {}
++    };
++    template <typename E> struct engine_descriptor {
++        engine_descriptor (sycl::queue&, sycl::range<1>, std::uint64_t, std::uint64_t) {}
++        engine_accessor<E> get_access (sycl::handler&) { return {}; }
++    };
++    template <typename T> struct uniform { using result_type = T; };
++    template <typename T> struct gaussian { using result_type = T; gaussian (T, T) {} };
++    template <typename T> struct poisson { using result_type = T; poisson (double) {} };
++    template <typename T> struct uniform_bits { using result_type = T; };
++    template <typename D, typename E> typename D::result_type generate (D const&, E&) { return 0; }
++}
++#endif
+diff --git a/Tools/CMake/AMReXSYCL.cmake b/Tools/CMake/AMReXSYCL.cmake
+index 3da7845..bf09bc1 100644
+--- a/Tools/CMake/AMReXSYCL.cmake
++++ b/Tools/CMake/AMReXSYCL.cmake
+@@ -15,6 +15,11 @@ add_library(AMReX::SYCL ALIAS SYCL)
+ 
+ target_compile_features(SYCL INTERFACE cxx_std_20)
+ 
++# AdaptiveCpp's compiler driver needs none of the oneAPI flags below.
++if (CMAKE_CXX_COMPILER MATCHES "acpp")
++   return()
++endif ()
++
+ 
+ #
+ # Compiler options

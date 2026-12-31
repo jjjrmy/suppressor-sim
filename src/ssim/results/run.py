@@ -174,6 +174,13 @@ class Run:
             return None
         return round(barrel["twist_m_per_turn"] * 1e3 * (1 if barrel["twist_direction"] == "right" else -1), 2)
 
+    @property
+    def precision(self) -> str:
+        """`single` or `double`, as the solver was built. A run started by hand has it only in its log, and older runs were all double."""
+        log = self.path / "out/log.txt"
+        said = re.search(r"^precision: (\w+)", log.read_text(errors="replace"), re.M) if log.exists() else None
+        return self.info.get("precision") or (said[1] if said else "double")
+
     def check_finished(self) -> None:
         log, status = self.path / "out/log.txt", self.info.get("status", "done")
         if log.exists():
@@ -202,7 +209,8 @@ def check_pair(can: Run, bare: Run) -> None:
         raise ValueError(f"the runs differ: {can.path} is a {can.mode} run and {bare.path} is a {bare.mode} run")
     for run in (can, bare):
         run.check_finished()
-    same = {"barrel length": lambda r: r.geometry["barrel_length_mm"], "outside pressure": lambda r: r.ambient_Pa}
+    same = {"barrel length": lambda r: r.geometry["barrel_length_mm"], "outside pressure": lambda r: r.ambient_Pa,
+            "precision": lambda r: r.precision}
     if can.mode == "kit":
         for key in sorted(k for k in can.inputs | bare.inputs if re.match(r"gas\.|init\.bore\.(?!cyl)", k)):
             same[key] = lambda r, key=key: r.inputs.get(key)

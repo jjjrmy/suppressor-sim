@@ -17,6 +17,8 @@ The solver is built on [AMReX](https://github.com/AMReX-Codes/amrex) 26.12 (BSD-
 
 `src/ssim/cloud/grids.py` works out the grid of a run before it starts. It follows AMReX's clustering (`AMReX_Cluster.cpp` and `AMReX_AmrMesh.cpp`), rewritten in Python.
 
+The Metal build for Apple GPUs is compiled with [AdaptiveCpp](https://github.com/AdaptiveCpp/AdaptiveCpp) (BSD-2-Clause) and needs its runtime to run. You install it yourself; none of it is in this repository. [solver/patches/amrex-adaptivecpp.patch](solver/patches/amrex-adaptivecpp.patch) changes AMReX for that build only. It contains lines of AMReX's code around ours and is under AMReX's licence, BSD-3-Clause.
+
 The Python and TypeScript packages it installs keep their own licences. They are listed in `pyproject.toml` and `rom/package.json`.
 
 ## Data
