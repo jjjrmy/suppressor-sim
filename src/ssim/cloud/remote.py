@@ -120,8 +120,9 @@ def note(info: dict, **changes) -> None:
 def reason(tail: str) -> str:
     """Why the solver failed, in one line."""
     lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    own = [line.removeprefix("ssim_solver: ") for line in lines if line.startswith("ssim_solver: ")]
     told = [line for line in lines if re.search(r"abort|error|exception|killed", line, re.I)]
-    return (told or lines[-1:] or ["no message from the solver"])[0][:200]
+    return (own or told or lines[-1:] or ["no message from the solver"])[0][:200]
 
 
 def work_out(case: Path) -> None:

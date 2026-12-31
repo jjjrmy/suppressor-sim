@@ -105,6 +105,12 @@ def test_total_takes_the_higher_figure(tmp_path, monkeypatch):
     assert spend.total(ledger) == here
 
 
+def test_the_reason_is_the_solvers_own_words():
+    said = "ssim_solver: can.stl: 9 of 90 sample lines enter the mesh without leaving it; repair the STL first"
+    assert remote.reason(f"step 1\n{said}\nAMReX (26.12) finalized\n") == said.removeprefix("ssim_solver: ")
+    assert remote.reason("step 1\namrex::Abort::0::NaN !!!\nSIGABRT\n") == "amrex::Abort::0::NaN !!!"
+
+
 def test_a_restarted_run_never_goes_on_with_another_solver(tmp_path, monkeypatch):
     monkeypatch.setattr(remote, "VOLUME", tmp_path)
     monkeypatch.setattr(remote, "_volume", lambda: SimpleNamespace(reload=lambda: None, commit=lambda: None))

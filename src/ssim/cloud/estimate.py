@@ -58,7 +58,7 @@ def of_case(folder: Path, gpu: str = "h100") -> dict:
         seconds += (1 if has_can else BARE_STEP) * n * STEP_S_PER_CELL * (cells + CELLS_PER_BOX * boxes) * SLOWER[gpu]
     cells = max(sum(v.cells for v in levels) for levels in (first, later))
     return {"cells": cells, "finest_cells": later[-1].cells, "steps": round(steps), "hours": (seconds + START_S) / 3600,
-            "gpu_memory_gb": round(cells * GB_PER_CELL, 1), "grid": _shown(later, can_cell)}
+            "gpu_memory_gb": round(cells * GB_PER_CELL, 1), "grid": _shown(later, can_cell), "grid_bullet": _shown(first, can_cell)}
 
 
 def _shown(levels: list[grids.Level], largest: float) -> list[dict]:
@@ -129,7 +129,7 @@ def table(can: Path, options: list[str], settings: list[str], gpu: str) -> dict:
                 with contextlib.redirect_stdout(io.StringIO()):
                     case.prepare(can, folder, [*options, "--port-mm", f"{mm:g}"], settings, True)
                 told = of_case(folder, gpu)
-            rows.append(describe(mm if has_ports else 1, told, gpu) | {"port_mm": mm, "grid": told["grid"]})
+            rows.append(describe(mm if has_ports else 1, told, gpu) | {"port_mm": mm, "grid": told["grid"], "grid_bullet": told["grid_bullet"]})
     pick, why = suggest(groups, {r["port_mm"]: r["port_mm"] == 1 or not too_much(r) for r in rows})
     shown = ("kind", "count", "width_mm", "z_from_mm", "z_to_mm", "r_from_mm", "r_to_mm")
     return {"suggested_port_mm": pick, "why": why, "values": rows, "ports": [{k: g[k] for k in shown} for g in groups]}

@@ -34,6 +34,9 @@ def test_cells_for_the_bullet_go_with_it(tmp_path):
     gaps = [n for n in p["refine.zones"].split() if n.startswith("gap")]
     during, after = grids.levels(p), grids.levels(p, bullet_gone=True)
     assert bool(gaps) and sum(v.cells for v in during) >= sum(v.cells for v in after)
+    told = estimate.of_case(tmp_path / "case")
+    assert [g["cell_mm"] for g in told["grid"]] == [1] and [g["cell_mm"] for g in told["grid_bullet"]][:1] == [1]
+    assert min(g["cell_mm"] for g in told["grid_bullet"]) < 1
 
 
 def test_the_boxes_to_draw_hold_the_cells_they_should(bare, tmp_path):
