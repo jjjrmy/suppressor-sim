@@ -111,7 +111,7 @@ The last command writes one `.gcsim` file with the results of both. [docs/modal.
 
 ### C. Your own NVIDIA GPU
 
-Build the solver, make a case and run it:
+Build the solver, run the can and a bare muzzle, and make the results file:
 
 ```sh
 # 90 is an H100, 80 an A100
@@ -119,14 +119,18 @@ cmake -S solver -B solver/build-cuda -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHI
 cmake --build solver/build-cuda -j 8
 
 uv run ssim geometry prep my-can.stl --cartridge 9mm-luger --load 147-xtp-ultimate-max --barrel-thread 1/2x28 --out runs/geometry/my-can
-uv run python solver/tools/make_case.py runs/geometry/my-can solver/runs/my-can.inputs \
-  --mode bullet --handoff data/handoffs/9mm-luger-16in/147-xtp-ultimate-max-50mm/handoff.json --gap-cells 2 \
-  --base 0.032 --jet-level 5 --near-level 4 --far-level 3 \
-  --set amr.max_grid_size=128 --set amr.grid_eff=0.7 --set amr.max_grid_iterations=100
-SSIM_SOLVER=solver/build-cuda/ssim_solver uv run python solver/tools/run_cases.py solver/runs/my-can.inputs
+uv run ssim geometry prep --cartridge 9mm-luger --load 147-xtp-ultimate-max --barrel-thread 1/2x28 --out runs/geometry/bare
+
+for case in my-can bare; do
+  uv run ssim run --local solver/build-cuda/ssim_solver runs/geometry/$case --name $case-147 --set amr.max_grid_iterations=100 -- \
+    --mode bullet --handoff data/handoffs/9mm-luger-16in/147-xtp-ultimate-max-50mm/handoff.json --gap-cells 2 \
+    --base 0.032 --jet-level 5 --near-level 4 --far-level 3 || break
+done
+
+uv run ssim pack runs/my-can-147 runs/bare-147
 ```
 
-The results are the solver's own files in `solver/runs/my-can/`, listed in [solver/README.md](solver/README.md#run). We have only run it on rented GPUs, so expect to work some things out. There is no one-step way to make a `.gcsim` from a run on your own GPU yet.
+The last command writes one `.gcsim` file, the same kind an app gets from Modal. The solver's own files are in `runs/my-can-147/out/`, listed in [solver/README.md](solver/README.md#run). Ctrl-C stops a run, and `uv run ssim run --local <solver> --resume <name>` goes on from its last checkpoint. We have only run the solver on rented GPUs, so expect to work some things out.
 
 ### D. Your own Mac (experimental)
 
@@ -137,7 +141,6 @@ An Apple silicon Mac can run the solver on its own GPU through Metal. It is free
 - **It is experimental.** 30 of the 31 solver tests passed on an M4 Pro. The newest one, for the gas in 3D, hasn't been run there, and nobody has run a whole can to the end on Metal yet. The longest try covered the first millisecond and matched the CPU closely. [solver/VALIDATION.md](solver/VALIDATION.md#single-precision-and-metal) has the figures.
 - **A full run takes many hours.** An M4 Pro did about 3e7 cell-steps per second, and an H100 does 1.5e8 to 3e8. So expect 5 to 10 times the H100's time, for the can and again for the bare muzzle.
 - **It computes in single precision,** because Metal has no double. Compare a can only with a bare muzzle run on the same build.
-- **You get the solver's own files.** There is no one-step way to make a `.gcsim` for an app from them yet.
 
 **1. Install the tools.** You need Xcode's command line tools (`xcode-select --install`) and [Homebrew](https://brew.sh). Then, in your clone of this repo:
 
@@ -159,30 +162,31 @@ cmake --build solver/build-metal -j 8
 SSIM_SINGLE=1 SSIM_SOLVER=solver/build-metal/ssim_solver uv run python solver/tests/run_tests.py sod
 ```
 
-**4. Make the two cases,** your can and a bare muzzle:
+**4. Run your can and a bare muzzle,** then make the results file:
 
 ```sh
 uv run ssim geometry prep my-can.stl --cartridge 9mm-luger --load 147-xtp-ultimate-max --barrel-thread 1/2x28 --out runs/geometry/my-can
 uv run ssim geometry prep --cartridge 9mm-luger --load 147-xtp-ultimate-max --barrel-thread 1/2x28 --out runs/geometry/bare
 
-mkdir -p solver/runs
 for case in my-can bare; do
-  uv run python solver/tools/make_case.py runs/geometry/$case solver/runs/$case.inputs \
+  uv run ssim run --local solver/build-metal/ssim_solver runs/geometry/$case --name $case-147 --set amr.max_grid_iterations=100 -- \
     --mode bullet --handoff data/handoffs/9mm-luger-16in/147-xtp-ultimate-max-50mm/handoff.json --gap-cells 2 \
-    --base 0.032 --jet-level 5 --near-level 4 --far-level 3 \
-    --set amr.max_grid_size=128 --set amr.grid_eff=0.7 --set amr.max_grid_iterations=100
+    --base 0.032 --jet-level 5 --near-level 4 --far-level 3 || break
 done
+
+uv run ssim pack runs/my-can-147 runs/bare-147
 ```
 
-Keep the two `amr.` settings for bigger boxes, `max_grid_size` and `grid_eff`. Without them Metal was about five times slower.
+The last command writes one `.gcsim` file, the same kind an app gets from Modal. [GunCAD Bench](https://guncadbench.com/simulate) can open it.
 
-**5. Run them,** one after the other. `caffeinate` keeps the Mac awake:
+- **Progress:** the command prints the time reached every minute or so. The Mac stays awake while it runs, but keep a laptop open and plugged in.
+- **Stopping:** Ctrl-C stops a run. To go on from its last checkpoint, saved every 10 minutes:
 
-```sh
-SSIM_SOLVER=solver/build-metal/ssim_solver caffeinate -i uv run python solver/tools/run_cases.py solver/runs/my-can.inputs solver/runs/bare.inputs
-```
+  ```sh
+  uv run ssim run --local solver/build-metal/ssim_solver --resume my-can-147
+  ```
 
-Progress is in `solver/runs/my-can/log.txt`, and the results land in the same folder. **Never start a second run beside the first.** The GPU shares the Mac's memory, and running out of it has frozen the desktop.
+- **Never start a second run beside the first.** The GPU shares the Mac's memory, and running out of it has frozen the desktop.
 
 If you finish a whole can, please [tell us](https://github.com/jjjrmy/suppressor-sim/issues) which Mac you used and how long it took.
 

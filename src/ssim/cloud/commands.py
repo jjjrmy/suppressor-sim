@@ -18,15 +18,17 @@ STATES = {"ready": "ready to download", "waiting": "needs a bare run", "unpacked
 
 
 def register(subparsers) -> None:
-    p = subparsers.add_parser("run", help="run a solver case on a Modal GPU", description=(
-        "Upload a case, run it on Modal, and bring the results back to runs/<name>. The run goes on if this command stops; "
-        "`ssim fetch` picks it up. Options after -- go to solver/tools/make_case.py."))
+    p = subparsers.add_parser("run", help="run a solver case on a Modal GPU or your own", description=(
+        "With --modal: upload a case, run it on Modal, and bring the results back to runs/<name>. The run goes on if this command stops; "
+        "`ssim fetch` picks it up. With --local: run it on this computer, in runs/<name>. Options after -- go to solver/tools/make_case.py."))
     p.add_argument("case", type=Path, nargs="?", help="geometry folder, or a solver .inputs file; leave out with --resume")
     p.add_argument("options", nargs="*", metavar="-- CASE OPTIONS", help="e.g. -- --mode bullet --handoff <handoff.json> --gap-cells 4")
-    p.add_argument("--modal", action="store_true", required=True, help="run on Modal, which costs money")
-    p.add_argument("--gpu", choices=("h100", "a100", "cpu"), default="h100", help="cpu is for checking the GPU build")
+    where = p.add_mutually_exclusive_group(required=True)
+    where.add_argument("--modal", action="store_true", help="run on Modal, which costs money")
+    where.add_argument("--local", type=Path, metavar="SOLVER", help="run on this computer with a solver you built, such as solver/build-metal/ssim_solver")
+    p.add_argument("--gpu", choices=("h100", "a100", "cpu"), default="h100", help="with --modal; cpu is for checking the GPU build")
     p.add_argument("--name", help="run name; default: the case's name and the time")
-    p.add_argument("--max-hours", type=float, default=6, help="stop with a checkpoint after this long (default 6)")
+    p.add_argument("--max-hours", type=float, help="stop with a checkpoint after this long (default 6, or no limit with --local)")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="extra solver input")
     p.add_argument("--resume", metavar="NAME", help="continue a stopped run from its checkpoint")
     p.add_argument("--detach", action="store_true", help="return as soon as it has started")
@@ -115,7 +117,41 @@ def _stop_ms(folder: Path) -> float | None:
     return round(float(stop) * 1e3, 6) if stop else None
 
 
+def _new_name(args) -> str:
+    name = args.name or f"{args.case.resolve().stem}-{datetime.now():%m%d-%H%M%S}"
+    if not re.fullmatch(r"[\w.-]+", name):
+        raise ValueError("--name can hold letters, digits, dots, dashes and underscores")
+    if name.startswith((".", "_")):
+        raise ValueError("--name can't start with a dot or an underscore")
+    return name
+
+
+def _run_here(args) -> int:
+    from ssim.cloud import case, history, local
+
+    if bool(args.resume) == bool(args.case):
+        raise ValueError("give a case, or --resume NAME")
+    if args.max_hours is not None and args.max_hours <= 0:
+        raise ValueError("--max-hours must be more than 0")
+    solver = args.local.resolve()
+    if not solver.is_file():
+        raise FileNotFoundError(f"{args.local} not found. README.md says how to build the solver")
+    if args.resume:
+        folder = RUNS / args.resume
+        local.check_resume(case.load(folder))
+    else:
+        name = _new_name(args)
+        folder = RUNS / name
+        inputs = case.prepare(args.case, folder, args.options, args.set, local.on_gpu(solver))
+        local.start(folder, solver, {"name": name, "mode": "bullet" if "bullet.handoff" in inputs else "kit",
+                                     "run_id": history.new_id(), "case": args.case.resolve().stem})
+    return local.solve(folder, solver, args.max_hours, args.set if args.resume else [])
+
+
 def _run(args) -> int:
+    if args.local:
+        return _run_here(args)
+    args.max_hours = 6 if args.max_hours is None else args.max_hours
     if args.resume and (RUNS / args.resume / "run.json").exists():
         # A checkpoint only fits the solver that wrote it. Set before the app module reads it.
         started_with = json.loads((RUNS / args.resume / "run.json").read_text()).get("solver_commit")
@@ -139,11 +175,7 @@ def _run(args) -> int:
         if "run_id" in run and not _on_modal(name):
             raise ValueError(f"{name} can't be resumed: Modal no longer has it")
     else:
-        name = args.name or f"{args.case.resolve().stem}-{datetime.now():%m%d-%H%M%S}"
-        if not re.fullmatch(r"[\w.-]+", name):
-            raise ValueError("--name can hold letters, digits, dots, dashes and underscores")
-        if name.startswith((".", "_")):
-            raise ValueError("--name can't start with a dot or an underscore")
+        name = _new_name(args)
         folder = RUNS / name
         inputs = case.prepare(args.case, folder, args.options, args.set, gpu)
         if case.port_cells(inputs) and "bullet.handoff" in inputs and gpu:

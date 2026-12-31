@@ -536,7 +536,7 @@ def refuses(can, bare, text):
         pack(Run(can), Run(bare))
 
 
-@pytest.mark.parametrize("log", ["step 1\n", "STOPPED EARLY at 0.001 s\ndone: 1 steps, 1 s\n"])
+@pytest.mark.parametrize("log", ["step 1\n", "STOPPED EARLY at 0.001 s\ndone: 1 steps, 1 s\n", "STOPPED EARLY at 0.001 s\ndone: 1 steps, 1 s\nstep 2\n"])
 def test_refuses_an_unfinished_run(pair, log):
     (pair[1] / "out/log.txt").write_text(log)
     refuses(*pair, "did not finish")

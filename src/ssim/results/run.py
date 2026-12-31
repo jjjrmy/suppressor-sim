@@ -193,7 +193,9 @@ class Run:
         log, status = self.path / "out/log.txt", self.info.get("status", "done")
         if log.exists():
             text = log.read_text(errors="replace")
-            done = "STOPPED EARLY" not in text and re.search(r"^done:", text, re.M)
+            # A resumed run's log goes on after the part that ran out of time, so only its last part counts.
+            *parts, rest = re.split(r"^done:.*$", text, flags=re.M)
+            done = parts and "STOPPED EARLY" not in parts[-1] and not re.search(r"^step ", rest, re.M)
         else:
             done = self.probes["t_s"][-1] >= float(self.inputs["run.stop_time"][0]) * (1 - 1e-6)
         if not done or status != "done":
