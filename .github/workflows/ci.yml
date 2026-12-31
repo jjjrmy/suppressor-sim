@@ -55,7 +55,7 @@ jobs:
       - run: cmake --build solver/build -j 4
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # sod takes seconds; the other solver tests are meant for a rented GPU.
-      - run: uv run --locked python solver/tests/run_tests.py sod
+      - run: uv run --locked python solver/tests/run_tests.py sod needles
 
   solver-macos:
     runs-on: macos-latest
@@ -79,10 +79,10 @@ jobs:
       - run: cmake --build solver/build-metal -j 4
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # A runner is a virtual machine and may have no GPU that Metal can use; then the build is all that is checked.
-      - name: sod on the GPU, if there is one
+      - name: two tests on the GPU, if there is one
         run: |
           if acpp-info | grep -A1 'Loaded backend.*Metal' | grep -q 'Found device'; then
-            SSIM_SINGLE=1 SSIM_SOLVER=solver/build-metal/ssim_solver uv run --locked python solver/tests/run_tests.py sod
+            SSIM_SINGLE=1 SSIM_SOLVER=solver/build-metal/ssim_solver uv run --locked python solver/tests/run_tests.py sod needles
           else
             echo "::notice::No Metal device on this runner: compiled only."
           fi

@@ -105,7 +105,7 @@ Finer cells are added up, so a flux is an average over the wall in its cell. The
 
 ## Tests
 
-`python3 solver/tests/run_tests.py [name ...]` runs `sod`, `vacuum`, `sphere`, `standing_shock`, `closed_box`, `restart`, `nose_crossing`, `shoulder`, `drop_zones`, `zones`, `piston_mass`, `piston_shock`, `gap`, `gap_friction`, `couette`, `pipe`, `pipe_heat`, `rifling`, `free_piston`, `free_restart`, `records`, `gas_and_walls`, `dye` and `outside_air`.
+`python3 solver/tests/run_tests.py [name ...]` runs `sod`, `vacuum`, `sphere`, `standing_shock`, `closed_box`, `needles`, `restart`, `nose_crossing`, `shoulder`, `drop_zones`, `zones`, `piston_mass`, `piston_shock`, `gap`, `gap_friction`, `couette`, `pipe`, `pipe_heat`, `rifling`, `free_piston`, `free_restart`, `records`, `gas_and_walls`, `dye` and `outside_air`.
 
 `SSIM_SOLVER=<binary>` runs them with another binary than `solver/build/ssim_solver`. Add `SSIM_SINGLE=1` for a single-precision build, which loosens the seven checks that expect rounding in double precision.
 

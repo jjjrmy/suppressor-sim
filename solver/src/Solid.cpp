@@ -5,8 +5,21 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
+
+// Whether a triangle has no area seen from above, so no line along z can cross it.
+// Told from the corners alone: once a line's position is subtracted, a combined multiply-add leaves noise instead of 0.
+static bool upright (std::array<float, 9> const& t, double bin)
+{
+    const double ux = double(t[3]) - t[0], uy = double(t[4]) - t[1], vx = double(t[6]) - t[0], vy = double(t[7]) - t[1];
+    // Two products compared, because their difference could become a multiply-add too.
+    const double a = ux * vy, b = uy * vx;
+    // One this small has an area, but a line across its bin can't tell it from rounding.
+    const double least = 16 * double(std::numeric_limits<amrex::Real>::epsilon()) * bin;
+    return a == b || std::max({std::abs(ux), std::abs(uy), std::abs(vx), std::abs(vy)}) < least;
+}
 
 void Solid::add_sphere (double x, double y, double z, double r) { m_spheres.push_back({amrex::Real(x), amrex::Real(y), amrex::Real(z), amrex::Real(r)}); }
 void Solid::add_tube (double rin, double rout, double z0, double z1) { m_tubes.push_back({amrex::Real(rin), amrex::Real(rout), amrex::Real(z0), amrex::Real(z1)}); }
@@ -60,6 +73,7 @@ void Solid::add_stl (std::string const& path, double scale)
     std::vector<std::vector<int>> bins(std::size_t(m.nx) * m.ny);
     for (int t = 0; t < int(tris.size()); ++t) {
         auto const& a = tris[t];
+        if (upright(a, m.h)) { continue; }
         const int i0 = int((std::min({a[0], a[3], a[6]}) - m.x0) / m.h);
         const int i1 = int((std::max({a[0], a[3], a[6]}) - m.x0) / m.h);
         const int j0 = int((std::min({a[1], a[4], a[7]}) - m.y0) / m.h);

@@ -208,6 +208,45 @@ def test_closed_box():
           "relative drift: mass %.1e, energy %.1e" % (m, e))
 
 
+def tube_stl(path, needles=None, sides=96):
+    """A tube in m. `needles` splits its upright edges with triangles that have no area seen from above ("upright"), or are one float off that ("nearly")."""
+    f, tris = np.float32, []
+    at = lambda r, k: tuple(f(r * g(2 * np.pi * (k % sides + 0.3) / sides)) for g in (np.cos, np.sin))  # noqa: E731
+    low, middle, high = f(0.0083), f(0.0251), f(0.0557)
+    for r, out in ((0.0183, 1), (0.0061, -1)):
+        for k in range(sides):
+            a, b = at(r, k), at(r, k + 1)
+            wall = [((*a, low), (*b, low), (*b, high))]
+            if needles:
+                m = a if needles == "upright" else (np.nextafter(a[0], f(1)), np.nextafter(a[1], f(-1)))
+                wall += [((*a, low), (*b, high), (*m, middle)), ((*m, middle), (*b, high), (*a, high)), ((*a, low), (*m, middle), (*a, high))]
+            else:
+                wall.append(((*a, low), (*b, high), (*a, high)))
+            tris += [t[::out] for t in wall]
+    for k in range(sides):
+        a, b, c, d = at(0.0183, k), at(0.0183, k + 1), at(0.0061, k + 1), at(0.0061, k)
+        for z, up in ((high, 1), (low, -1)):
+            tris += [t[::up] for t in (((*a, z), (*b, z), (*c, z)), ((*a, z), (*c, z), (*d, z)))]
+    data = np.zeros(len(tris), [("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+    data["v"] = tris
+    path.write_bytes(bytes(80) + np.uint32(len(tris)).tobytes() + data.tobytes())
+
+
+def test_needles():
+    """Upright triangles as thin as a line, which a combined multiply-add once turned into walls."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    mass, warned = {}, []
+    for kind in (None, "upright", "nearly"):
+        name = f"needles_{kind or 'none'}"
+        tube_stl(OUT / f"{name}.stl", kind)
+        out, d = run(name, amr__n_cell=[32, 32, 32], geometry__prob_lo=[-0.032, -0.032, 0], geometry__prob_hi=[0.032, 0.032, 0.064],
+                     geometry__is_periodic=[0, 0, 0], solid__stl=OUT / f"{name}.stl", run__max_step=1, run__stop_time=1)
+        mass[kind] = d["mass_kg"][0]
+        warned += [name] if "sample lines" in (out / "log.txt").read_text() else []
+    off = max(abs(m / mass[None] - 1) for m in mass.values())
+    check("Upright needles in a mesh change nothing", not warned and off < rounding(1e-9), "mass around the tube off by %.1e, bad lines in: %s" % (off, warned or "none"))
+
+
 def test_restart():
     """A stopped and resumed run has to reproduce an unbroken one bit for bit, turbulence and bullet included."""
     args = dict(amr__n_cell=[16, 16, 48], amr__max_level=1, geometry__prob_lo=[-0.012, -0.012, 0], geometry__prob_hi=[0.012, 0.012, 0.072],

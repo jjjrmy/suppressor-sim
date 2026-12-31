@@ -138,7 +138,7 @@ An Apple silicon Mac can run the solver on its own GPU through Metal. It is free
 
 **Know this first:**
 
-- **It is experimental.** 30 of the 31 solver tests passed on an M4 Pro. The newest one, for the gas in 3D, hasn't been run there, and nobody has run a whole can to the end on Metal yet. The longest try covered the first millisecond and matched the CPU closely. [solver/VALIDATION.md](solver/VALIDATION.md#single-precision-and-metal) has the figures.
+- **It is experimental.** 30 of the 32 solver tests passed on an M4 Pro. The newest two, for the gas in 3D and for needle-thin triangles, haven't been run there, and nobody has run a whole can to the end on Metal yet. The longest try covered the first millisecond and matched the CPU closely. [solver/VALIDATION.md](solver/VALIDATION.md#single-precision-and-metal) has the figures.
 - **A full run takes many hours.** An M4 Pro did about 3e7 cell-steps per second, and an H100 does 1.5e8 to 3e8. So expect 5 to 10 times the H100's time, for the can and again for the bare muzzle.
 - **It computes in single precision,** because Metal has no double. Compare a can only with a bare muzzle run on the same build.
 
@@ -309,6 +309,7 @@ The can has 1 mm cells, which is coarse for a narrow port in its side. `port_mm`
 - `limits` are an `hours` and a `max_usd` that leave room for the top of the range, up to the most a run may have.
 - `measured` is `false` where no run with cells that fine has been made, so the range is a guess.
 - `grid` is where the cells are, to draw before a run. Each box is `[x0, y0, z0, x1, y1, z1]` in mm, on the solver's [axes](#axes-in-an-estimate), and its cells start at its corner. Where boxes overlap, the finest one counts. Sizes above the can's 1 mm are left out, and so are the cells around the bullet, which go away once it has left.
+- `grid_bullet` is the same for the time the bullet is in the can, so it also has the finer cells where the bullet passes close to a wall, such as the baffle bores. It is optional: simulators before 1.14.0 don't send it.
 - `why` is a sentence to show. The suggestion is a rule of thumb, and never finer than 0.5 mm. Finer cells can still be picked. A can without side ports gets 1, because the setting does nothing for it.
 
 #### Axes in an estimate
