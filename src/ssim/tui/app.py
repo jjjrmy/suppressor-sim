@@ -16,7 +16,8 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, ProgressBar, RichLog, Static
 
-from ssim.tui import hardware, jobs, looks, render, scene, terminal
+from ssim.cloud import local
+from ssim.tui import hardware, issue, jobs, looks, render, scene, terminal
 from ssim.tui.compute import BENCH, ComputeDialog, Task
 from ssim.tui.frame import CSS, THEME, Heading, Stripe, clock, progress, titled
 from ssim.tui.help import Help, keys_of
@@ -79,11 +80,11 @@ STAGES = {"can": "The can", "bare": "The bare muzzle", "figures": "Working out s
 
 
 class Going(Screen):
-    BINDINGS = [Binding("s", "stop", "Stop"), Binding("r", "resume", "Go on"), Binding("v", "view", "Open results"), Binding("f", "field", "Field"), Binding("escape", "back", "Runs")]
+    BINDINGS = [Binding("s", "stop", "Stop"), Binding("r", "resume", "Go on"), Binding("i", "report", "Report"), Binding("v", "view", "Open results"), Binding("f", "field", "Field"), Binding("escape", "back", "Runs")]
 
     def __init__(self, job: jobs.Job) -> None:
         super().__init__()
-        self.job, self.lines, self.shown, self.looked = job, 0, None, 0.0
+        self.job, self.lines, self.shown, self.looked, self.offered = job, 0, None, 0.0, False
 
     def compose(self) -> ComposeResult:
         yield Stripe()
@@ -113,7 +114,10 @@ class Going(Screen):
             self.query_one(ProgressBar).update(progress=100 * (now.t_ms or 0) / now.end_ms if now.end_ms else 0)
         elif now.stage == "done":
             self.query_one(ProgressBar).update(progress=100)
-        self.query_one("#figures", Static).update(self._figures(now) if running else "")
+        self.query_one("#figures", Static).update(self._figures(now) if running else "Press i to report it on GitHub. Issues are public." if now.gave_up else "")
+        if now.gave_up != self.offered:
+            self.offered = now.gave_up
+            self.refresh_bindings()
         log = self.query_one(RichLog)
         if new := now.lines - self.lines:
             for line in list(now.log)[-new:]:
@@ -175,8 +179,16 @@ class Going(Screen):
         if not self.job.over and await self.app.push_screen_wait(Ask(f"Stop this run? {self.app.loss()}", "Stop it", "Keep running", "Stop this run")):
             self.job.stop()
 
+    def check_action(self, action: str, parameters: tuple) -> bool:
+        return action != "report" or self.job.now.gave_up
+
+    def action_report(self) -> None:
+        self.app.report(self.job.now.folder)
+
     def action_resume(self) -> None:
-        if self.job.over and self.job.now.stage != "done" and self.app.can_start(needs_solver=False):
+        if self.job.now.gave_up and local.lost(self.job.now.folder):
+            self.app.notify("This run can't go on: it would fail again", severity="warning")
+        elif self.job.over and self.job.now.stage != "done" and self.app.can_start(needs_solver=False):
             self.app.pop_screen()
             self.app.begin(jobs.Job(self.job.folder))
 
@@ -354,6 +366,15 @@ class App(textual_app.App[None]):
     def open_bench(self) -> None:
         self.action_visit(BENCH)
         self.notify(f"Opening {BENCH.removeprefix('https://')}")
+
+    def report(self, folder: Path) -> None:
+        try:
+            page = issue.url(folder)
+        except (OSError, ValueError) as error:
+            self.notify(f"Can't read this run: {error}", severity="warning")
+            return
+        self.action_visit(page)
+        self.notify("Opening GitHub. Issues are public, so check it before you send it")
 
     def close_viewer(self) -> None:
         self.pop_screen()

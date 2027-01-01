@@ -71,6 +71,7 @@ class Home(Screen):
         Binding("enter", "open", "Open", priority=False),
         Binding("n", "new", "New run"),
         Binding("r", "resume", "Go on"),
+        Binding("i", "report", "Report"),
         Binding("p", "pack", "Pack"),
         Binding("c", "compute", "Compute"),
         Binding("u", "update", "Refresh", show=False),
@@ -202,6 +203,7 @@ class Home(Screen):
             table.add_row(Text(row.name if len(row.name) <= longest else f"{row.name[:longest - 1]}…", "bold"), *self._told(row), self._level(seen.at_1m), *ear, self._graph(row), *more)
         if kept and (at := next((i for i, r in enumerate(self.rows) if r.name == kept.name), None)) is not None:
             table.move_cursor(row=at)
+        self.refresh_bindings()
 
     def _roomy(self) -> bool:
         return self.query_one("#panel").size.width >= 113
@@ -243,6 +245,14 @@ class Home(Screen):
         for column, text in zip(("Status", "Result"), self._told(row)):
             if table.get_cell(self._key(at), column) != text:
                 table.update_cell(self._key(at), column, text, update_width=True)
+
+    @on(DataTable.RowHighlighted)
+    def _other_row(self) -> None:
+        self.refresh_bindings()
+
+    def check_action(self, action: str, parameters: tuple) -> bool:
+        row = self._picked() if action == "report" and getattr(self, "rows", None) else None
+        return action != "report" or bool(row and row.gave_up)
 
     def _picked(self) -> jobs.Listed | None:
         at = self.query_one(Runs).cursor_row
@@ -303,6 +313,9 @@ class Home(Screen):
             self.app.notify(f"{row.name} can't go on here: {row.status}", severity="warning")
         elif row and self.app.can_start(needs_solver=False):
             self.app.begin(jobs.job_for(row))
+
+    def action_report(self) -> None:
+        self.app.report(self._picked().folder)
 
     def action_pack(self) -> None:
         row = self._picked()

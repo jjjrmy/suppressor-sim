@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ssim import SOLVER_VERSION
-from ssim.cloud import case, remote
+from ssim.cloud import case, failed, remote
 
 try:
     import fcntl
@@ -21,6 +21,9 @@ except ImportError:  # Windows
     fcntl = None
 
 TELL_S = 60
+# Lines of the log's end that are searched for why a run failed.
+TAIL = 30
+LOST = "NaN in the solution"
 # The byte of a log that is locked on Windows, where nobody else can read what is locked. No log gets this long.
 LOCKED = 1 << 30
 
@@ -115,6 +118,18 @@ def can_go_on(folder: Path) -> bool:
     return any((folder / f"out/{name}/header").exists() for name in ("checkpoint", "checkpoint.old"))
 
 
+def last_words(folder: Path) -> str:
+    """The end of the log since the solver was last started"""
+    lines = [line for line in (folder / "out/log.txt").read_text(encoding="utf-8", errors="replace").splitlines() if failed.NOISE not in line]
+    begun = max((i for i, line in enumerate(lines) if line.startswith("precision: ")), default=0)
+    return "\n".join(lines[begun:][-TAIL:])
+
+
+def lost(folder: Path) -> bool:
+    """Whether a run failed in a way that going on from its save would only repeat"""
+    return case.load(folder).get("status") == "failed" and can_go_on(folder) and (folder / "out/log.txt").exists() and LOST in last_words(folder)
+
+
 def go(folder: Path, solver: Path, hours: float | None, settings: list[str], tell=lambda now, line: None, stop: Stop | None = None) -> tuple[dict, str, int | None]:
     """Run the solver in a prepared folder, going on from its checkpoint when it has one, and keep its log and record.
 
@@ -143,10 +158,9 @@ def go(folder: Path, solver: Path, hours: float | None, settings: list[str], tel
             for line in process.stdout:
                 log.write(line)
                 log.flush()
-                # AdaptiveCpp says this for each piece of GPU code it compiles, and hundreds of them would hide why a run failed.
-                if "warning: linking module flags" in line:
+                if failed.NOISE in line:
                     continue
-                tail = [*tail[-29:], line]
+                tail = [*tail[1 - TAIL:], line]
                 for key, pattern, group in (("t", remote.AT, 1), ("speed", remote.SPEED, 2), ("precision", remote.PRECISION, 1)):
                     if m := pattern.search(line):
                         now[key] = m[group]
@@ -197,7 +211,7 @@ def solve(folder: Path, solver: Path, hours: float | None, settings: list[str]) 
         if can_go_on(folder):
             print(f"Its last save: {out / 'checkpoint'}")
     # The same solver would end the same way again.
-    if can_go_on(folder) and "NaN in the solution" not in text:
+    if can_go_on(folder) and LOST not in text:
         print(f"Go on with it: ssim run --local {solver} --resume {name}")
     return 130 if code is None else 1
 

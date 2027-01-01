@@ -184,6 +184,8 @@ class Progress:
     log: deque = field(default_factory=lambda: deque(maxlen=500))
     lines: int = 0
     message: str = ""
+    # Whether the solver itself gave up, which can be reported.
+    gave_up: bool = False
 
     def say(self, line: str) -> None:
         self.log.append(line.rstrip("\n"))
@@ -262,6 +264,7 @@ class Job:
             if run["status"] == "failed":
                 from ssim.cloud.remote import reason
 
+                now.gave_up = True
                 raise ValueError(f"The solver said: {reason(text)}")
         if not (folder / "post/sound.json").exists():
             now.stage = "figures"
@@ -334,6 +337,10 @@ class Listed:
         return self.can and self.run.get("status") == "done" and self.packed is None
 
     @property
+    def gave_up(self) -> bool:
+        return bool(self.run.get("local")) and self.run.get("status") == "failed" and self.status != "running"
+
+    @property
     def on_modal(self) -> bool:
         """Whether `ssim run --modal` started it and Modal still has something of it to wait for or to download"""
         return bool(self.run) and not self.run.get("local") and (self.run.get("status") == "running" or not downloaded(self.folder, self.run))
@@ -363,6 +370,8 @@ def _status(folder: Path, run: dict, commit: str) -> tuple[str, bool]:
         return status, False
     if run.get("solver_commit") != commit:
         return f"{status}, on another solver version", False
+    if local.lost(folder):
+        return status, False
     return f"{status}, {'can go on' if local.can_go_on(folder) else 'starts over'}", True
 
 

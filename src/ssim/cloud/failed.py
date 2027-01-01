@@ -21,6 +21,8 @@ OUTPUT = ("field_*.bin", "wide_*.bin", "gas_*.bin", "wall_*.bin", "slice_*.bin",
 SHAPE = ("refine.", "record.", "probe.", "field.", "solid.", "case.")
 LOG_LINES = 40
 CELL = "NaN cell: "
+# AdaptiveCpp says this for each piece of GPU code it compiles, and hundreds of them would hide why a run failed.
+NOISE = "warning: linking module flags"
 
 
 def _root() -> Path:
@@ -74,7 +76,7 @@ def keep(work: Path, info: dict, owner: str, reason: str) -> None:
 
 def report(work: Path, info: dict, result: dict, reason: str) -> dict:
     """What somebody who looks into the failure needs, without the can or its name"""
-    lines = (work / "out/log.txt").read_text(errors="replace").splitlines()
+    lines = [line for line in (work / "out/log.txt").read_text(encoding="utf-8", errors="replace").splitlines() if NOISE not in line]
     # Each one is followed by the cell's own values and those of its six neighbours.
     cells = {i for at, line in enumerate(lines) if line.startswith(CELL) for i in range(at, min(at + 8, len(lines)))}
     inputs = read_inputs(work / "case.inputs")
