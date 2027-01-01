@@ -1,81 +1,99 @@
-name: try
+name: CI
 
 on:
+  pull_request:
   push:
-    branches: [blowup-fix]
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: try-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Actions are pinned by commit because a tag can be moved.
 jobs:
-  tests:
+  python:
     runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        names:
-          - thin_gas closed_box needles nan sod restart free_restart
-          - piston_mass piston_shock free_piston drop_zones zones
-          - nose_crossing shoulder dye records
-          - gap
-          - gap_friction outside_air
-          - gas_and_walls couette pipe rifling pipe_heat
-          - sphere vacuum standing_shock
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # tests/rom skips without Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          fetch-depth: 0
+          node-version: 24
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  tui-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: uv run pytest tests/tui
+        env:
+          # A case holds paths relative to the repo, and Windows has none from one drive to another.
+          PYTEST_DEBUG_TEMPROOT: ${{ runner.temp }}
+
+  rom:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rom
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - name: rom.mjs is what `npm run build` writes
+        run: npm run build && git diff --exit-code ../src/ssim/rom/rom.mjs
+
+  solver-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # AMReX is most of the build and only changes with its pin in CMakeLists.txt.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: solver/build/_deps
           key: amrex-${{ runner.os }}-${{ hashFiles('solver/CMakeLists.txt') }}
+      - run: cmake -S solver -B solver/build
+      - run: cmake --build solver/build -j 4
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: cmake -S solver -B solver/build && cmake --build solver/build -j 4
-      - run: |
-          for t in ${{ matrix.names }}; do timeout 6000 uv run --locked python solver/tests/run_tests.py $t 2>&1 | tail -n 12 || true; done
+      # These take seconds; the other solver tests are meant for a rented GPU.
+      - run: uv run --locked python solver/tests/run_tests.py sod needles nan thin_gas
 
-  same:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: solver/build/_deps
-          key: amrex-${{ runner.os }}-${{ hashFiles('solver/CMakeLists.txt') }}
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: cmake -S solver -B solver/build && cmake --build solver/build -j 4
-      - run: git worktree add ../before origin/nan-report && cmake -S ../before/solver -B ../before/solver/build && cmake --build ../before/solver/build -j 4
-      - run: |
-          SSIM_SOLVER=../before/solver/build/ssim_solver uv run --locked python solver/tests/run_tests.py thin_gas || true
-          for b in ../before/solver/build solver/build ../before/solver/build solver/build; do echo "HASHES $b"; ( time uv run --locked python solver/tests/fingerprint.py $b/ssim_solver ) 2>&1 | grep -v '^$'; done
-
-  macos:
+  solver-macos:
     runs-on: macos-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: brew install libomp
-      - run: cmake -S solver -B solver/build -DOpenMP_ROOT=/opt/homebrew/opt/libomp -DCMAKE_CXX_FLAGS=-mcpu=native && cmake --build solver/build -j 4
+      - run: cmake -S solver -B solver/build -DOpenMP_ROOT=/opt/homebrew/opt/libomp -DCMAKE_CXX_FLAGS=-mcpu=native
+      - run: cmake --build solver/build -j 4
 
-  metal:
+  solver-metal:
     runs-on: macos-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The compiler of this build. Homebrew has no way to pin it, so the log says which one it got.
       - run: brew install adaptivecpp && acpp --acpp-version
-      - run: cmake -S solver -B solver/build-metal -DAMReX_GPU_BACKEND=SYCL -DCMAKE_CXX_COMPILER=$(which acpp) && cmake --build solver/build-metal -j 4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: solver/build-metal/_deps
+          key: amrex-metal-${{ hashFiles('solver/CMakeLists.txt', 'solver/patches/**') }}
+      - run: cmake -S solver -B solver/build-metal -DAMReX_GPU_BACKEND=SYCL -DCMAKE_CXX_COMPILER=$(which acpp)
+      - run: cmake --build solver/build-metal -j 4
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: |
+      # A runner is a virtual machine and may have no GPU that Metal can use; then the build is all that is checked.
+      - name: two tests on the GPU, if there is one
+        run: |
           if acpp-info | grep -A1 'Loaded backend.*Metal' | grep -q 'Found device'; then
-            SSIM_SINGLE=1 SSIM_SOLVER=solver/build-metal/ssim_solver uv run --locked python solver/tests/run_tests.py sod needles thin_gas || true
-          else echo "no Metal device"; fi
+            SSIM_SINGLE=1 SSIM_SOLVER=solver/build-metal/ssim_solver uv run --locked python solver/tests/run_tests.py sod needles
+          else
+            echo "::notice::No Metal device on this runner: compiled only."
+          fi
