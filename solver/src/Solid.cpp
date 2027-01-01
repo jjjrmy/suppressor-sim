@@ -113,7 +113,7 @@ Solid::View Solid::view ()
     return v;
 }
 
-void Solid::count (int mesh, long asked, long bad)
+void Solid::count (int mesh, amrex::Long asked, amrex::Long bad)
 {
     m_meshes[mesh]->asked += asked;
     m_meshes[mesh]->bad += bad;

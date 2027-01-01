@@ -1,6 +1,7 @@
 #pragma once
 #include "Kernels.H"
 #include "Turbulence.H"
+#include <bit>
 #include <cstdint>
 
 // Named, because CUDA kernels can't capture types from an unnamed namespace.
@@ -13,6 +14,8 @@ int popcount (std::uint64_t w) noexcept
 {
 #if AMREX_DEVICE_COMPILE && defined(AMREX_USE_CUDA)
     return __popcll(w);
+#elif defined(_MSC_VER) && !defined(__clang__)
+    return std::popcount(w);
 #else
     return __builtin_popcountll(w);
 #endif

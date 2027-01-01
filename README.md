@@ -63,7 +63,7 @@ Anyone can run this solver, with any interface or none. There are four ways to d
 |---|---|---|
 | [**A. Your own simulator on Modal**](#a-your-own-simulator-on-modal) | Most people, and every app | A [Modal](https://modal.com) account with a payment method |
 | [**B. The command line**](#b-the-command-line) | Changing settings or the solver itself | The same, and this repo |
-| [**C. Your own NVIDIA GPU**](#c-your-own-nvidia-gpu) | No cloud | CUDA 12.2 or newer and a GPU with fast 64-bit maths, such as an A100 or H100 |
+| [**C. Your own NVIDIA GPU**](#c-your-own-nvidia-gpu) | No cloud | CUDA 12.2 or newer and a GPU with fast 64-bit maths, such as an A100 or H100. On Linux, or on Windows as a first try |
 | [**D. Your own Mac**](#d-your-own-mac) | Trying it for free, with patience | An Apple silicon Mac. Much slower than an H100 |
 
 A and B rent a GPU by the second, so **runs cost real money**. In our tests on an H100, a baffled can took 45 minutes and $3.58, a flow-through can 139 minutes and $11.01, and the bare muzzle each is compared with 18 minutes and $1.45. Prices can change.
@@ -118,7 +118,9 @@ winget install Git.Git
 winget install astral-sh.uv
 ```
 
-You can look at results and open GunCAD Bench. The solver has no Windows version, so to run cans on your own computer, install [WSL](https://learn.microsoft.com/windows/wsl/install) and use the app inside it.
+The Compute panel builds the solver for your CPU or NVIDIA card, and gives you the commands for what it needs: CMake, Microsoft's free build tools and, for a card, CUDA. That is several GB, and you don't need [WSL](https://learn.microsoft.com/windows/wsl/install). Turn off sleep before a long run.
+
+**How far this was checked:** the CPU build passes short solver tests on a Windows machine, and stops and goes on there. Nobody has run a whole can on it yet. The NVIDIA build has only been compiled on Windows, never run. If it fails, use the app inside WSL, where it is the Linux version.
 
 ### A. Your own simulator on Modal
 
@@ -181,6 +183,36 @@ uv run ssim pack runs/my-can-147 runs/bare-147
 ```
 
 The last command writes one `.gcsim` file, the same kind an app gets from Modal. The solver's own files are in `runs/my-can-147/out/`, listed in [solver/README.md](solver/README.md#run). Ctrl-C stops a run, and `uv run ssim run --local <solver> --resume <name>` goes on from its last checkpoint. We have only run the solver on rented GPUs, so expect to work some things out.
+
+**On Windows,** [the terminal app](#the-terminal-app) does all of this for you. To build by hand, install the tools in PowerShell:
+
+```powershell
+winget install Kitware.CMake
+winget install --force Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --add Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset"
+winget install Nvidia.CUDA --version 12.9
+```
+
+CUDA is a large download. On our test machine, which has no NVIDIA card, its installer never finished through `winget`. If that happens to you, get [CUDA 12.9 from NVIDIA](https://developer.nvidia.com/cuda-toolkit-archive) instead.
+
+Then open **x64 Native Tools Command Prompt for VS 2022** from the Start menu, go to the `suppressor-sim` folder and build. This has only been compiled on Windows, never run:
+
+```bat
+cmake -S solver -B solver/build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHITECTURES=90
+cmake --build solver/build-cuda -j 8
+```
+
+The solver is then `solver/build-cuda/ssim_solver.exe`. The commands above with `for` need Git Bash, which comes with git.
+
+**Without an NVIDIA card,** the solver also runs on the CPU, much slower. Build it with one of these, and use `solver/build/ssim_solver` (`.exe` on Windows) in the commands above:
+
+```sh
+# Linux
+cmake -S solver -B solver/build && cmake --build solver/build -j 8
+
+# Windows, in any window. It needs no CUDA
+cmake -S solver -B solver/build -G "Visual Studio 17 2022" -T ClangCL
+cmake --build solver/build --config Release -j 8
+```
 
 ### D. Your own Mac
 

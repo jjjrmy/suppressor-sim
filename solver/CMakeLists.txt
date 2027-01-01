@@ -37,6 +37,25 @@ set(AMReX_FORTRAN OFF)
 set(AMReX_LINEAR_SOLVERS OFF)
 set(AMReX_PARTICLES OFF)
 
+if(WIN32 AND AMReX_GPU_BACKEND STREQUAL "CUDA")
+  # nvcc's code for an unused part of AMReX doesn't compile with Visual Studio. AMReX has since removed that part (amrex#6401).
+  set(amrex_patch PATCH_COMMAND git apply ${CMAKE_CURRENT_SOURCE_DIR}/patches/amrex-cuda-windows.patch UPDATE_DISCONNECTED 1
+                  GIT_CONFIG core.autocrlf=false)
+endif()
+
+if(WIN32)
+  # Windows' maths header leaves out M_PI without the first. The others silence advice against standard functions, which AMReX gets hundreds of times.
+  add_compile_definitions(_USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+  # Without these, Visual Studio compiles the files of a project one at a time.
+  set(CMAKE_VS_GLOBALS UseMultiToolTask=true EnforceProcessCountAcrossBuilds=true)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # Its OpenMP library is in the folder beside the compiler's, where CMake doesn't look by itself.
+    cmake_path(GET CMAKE_CXX_COMPILER PARENT_PATH llvm_bin)
+    cmake_path(GET llvm_bin PARENT_PATH llvm)
+    list(APPEND CMAKE_PREFIX_PATH ${llvm})
+  endif()
+endif()
+
 include(FetchContent)
 
 # Pinned by commit because a tag can be moved.
@@ -54,7 +73,23 @@ add_executable(ssim_solver
 )
 target_compile_features(ssim_solver PRIVATE cxx_std_20)
 target_link_libraries(ssim_solver PRIVATE AMReX::amrex)
-target_compile_options(ssim_solver PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-math-errno -fno-trapping-math>)
+if(NOT MSVC)
+  target_compile_options(ssim_solver PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-math-errno -fno-trapping-math>)
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  target_compile_options(ssim_solver PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/clang:-fno-math-errno /clang:-fno-trapping-math>)
+else()
+  target_compile_options(ssim_solver PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
+endif()
+if(WIN32)
+  # As much stack as on Linux, and the program beside CMakeCache.txt and not in a folder of its own.
+  target_link_options(ssim_solver PRIVATE $<HOST_LINK:LINKER:/STACK:8388608>)
+  set_target_properties(ssim_solver PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<1:${CMAKE_BINARY_DIR}>)
+  if(AMReX_OMP AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # Windows looks for a DLL beside the program, and not in the compiler's folder.
+    add_custom_command(TARGET ssim_solver POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${llvm_bin}/libomp.dll $<TARGET_FILE_DIR:ssim_solver>)
+  endif()
+endif()
 if(AMReX_GPU_BACKEND STREQUAL "CUDA")
   target_compile_features(ssim_solver PRIVATE cuda_std_20)
   setup_target_for_cuda_compilation(ssim_solver)

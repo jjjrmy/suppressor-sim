@@ -32,6 +32,16 @@ cmake -S solver -B solver/build-cuda -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHI
 cmake --build solver/build-cuda -j 8
 ```
 
+On Windows ([what to install](../README.md#c-your-own-nvidia-gpu)), the CPU build needs Visual Studio 2022 with its own Clang, because Microsoft's compiler can't build AMReX with OpenMP. The NVIDIA build goes through Ninja, in the x64 Native Tools Command Prompt. It has only been compiled, never run:
+
+```bat
+cmake -S solver -B solver/build -G "Visual Studio 17 2022" -T ClangCL
+cmake --build solver/build --config Release -j 8
+
+cmake -S solver -B solver/build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHITECTURES=90
+cmake --build solver/build-cuda -j 8
+```
+
 For an Apple silicon GPU through Metal ([step-by-step guide](../README.md#d-your-own-mac); tried on an M4 Pro with macOS 27.3 and an M2 Max with macOS 27.2, both with AdaptiveCpp 26.10.0):
 
 ```sh

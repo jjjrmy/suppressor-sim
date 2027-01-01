@@ -68,6 +68,36 @@ jobs:
       # sod takes seconds; the other solver tests are meant for a rented GPU.
       - run: uv run --locked python solver/tests/run_tests.py sod needles
 
+  solver-windows:
+    # The newest one with Visual Studio 2022, which the app asks for.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: the app's own build, and stopping the solver and going on
+        run: uv run --locked pytest tests/tui/test_real.py -s
+        env:
+          SSIM_REAL: cpu
+          PYTEST_DEBUG_TEMPROOT: ${{ runner.temp }}
+      - run: uv run --locked python solver/tests/run_tests.py sod needles restart
+
+  solver-windows-cuda:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
+        with:
+          cuda: 12.9.1
+          method: network
+          use-github-cache: false
+          sub-packages: '["nvcc", "cudart", "cuda_profiler_api", "curand_dev"]'
+      # A runner has no NVIDIA card, so the build is all that is checked.
+      - name: the app's own build
+        run: uv run --locked pytest tests/tui/test_real.py -s
+        env:
+          SSIM_REAL: cuda
+
   solver-macos:
     runs-on: macos-latest
     steps:

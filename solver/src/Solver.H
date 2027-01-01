@@ -15,6 +15,8 @@
 
 // Stops the run if anything written to a file so far didn't reach it.
 void check_written (std::ofstream& f, std::string const& path);
+// Renames a file or folder, in place of a file that is there already.
+void move_path (std::string const& from, std::string const& to);
 
 // Axis-aligned box, z cylinder (radius, z0, z1 and an optional inner radius) or sphere, used for refinement zones and initial regions.
 struct Shape {
@@ -74,7 +76,8 @@ public:
         // What slivers beside another level hand to the cells there, and whether any did in this step.
         amrex::MultiFab give;
         // V1 as the level that owns each cell measures it; the levels' own figures differ in tight corners.
-        amrex::MultiFab far;
+        // Not `far`, which Windows' headers define as a macro.
+        amrex::MultiFab beyond;
         bool gave = false;
         amrex::Array<amrex::MultiFab, 3> ap, flux;
         amrex::iMultiFab mask, nb;
@@ -213,7 +216,7 @@ public:
     double m_impulse = 0;
     // What set the last time step: the place, its cell size, and the step the gas alone would have allowed.
     struct Limit { amrex::Real x[3] = {}, h = 0, gas_dt = 0; } m_limit;
-    long m_fixes = 0;
+    amrex::Long m_fixes = 0;
     std::string m_out = "runs/out";
     std::ofstream m_probe_file, m_diag_file, m_surface_file;
     // A closed cylinder that records the passing sound every m_surf_dt: radius, back, front and point spacing.

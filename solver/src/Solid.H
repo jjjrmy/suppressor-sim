@@ -60,7 +60,7 @@ public:
     bool empty () const { return m_meshes.empty() && m_spheres.empty() && m_tubes.empty(); }
     // Copies the shapes to the device; the view stays valid until the next call.
     View view ();
-    void count (int mesh, long asked, long bad);
+    void count (int mesh, amrex::Long asked, amrex::Long bad);
     // Throws when too many sample lines enter a mesh without leaving it; returns a note about the few that did.
     std::string check () const;
 
@@ -70,7 +70,7 @@ private:
         amrex::Gpu::DeviceVector<float> tris;
         amrex::Gpu::DeviceVector<int> start, items;
         Mesh mesh;
-        long asked = 0, bad = 0;
+        amrex::Long asked = 0, bad = 0;
     };
     std::vector<std::unique_ptr<Store>> m_meshes;
     std::vector<amrex::GpuArray<amrex::Real, 4>> m_spheres, m_tubes;
@@ -139,10 +139,10 @@ void Solid::View::column (amrex::Real x, amrex::Real y, Spans& out, int& asked, 
         bool ok = false;
         // Round coordinates often hit vertices and edges, so lines are nudged, and nudged again if the count is off.
         // In single precision a nudge this small rounds away 31 mm from the axis, so it is 100 times larger there.
-        const amrex::Real far = sizeof(amrex::Real) == 8 ? 1 : 100;
+        const amrex::Real times = sizeof(amrex::Real) == 8 ? 1 : 100;
         for (int n = 1; n <= 4 && !ok; ++n) {
             out.n = before;
-            ok = detail::cross_mesh(m, x + n * n * amrex::Real(1.37e-9) * far, y + n * n * amrex::Real(2.71e-9) * far, out);
+            ok = detail::cross_mesh(m, x + n * n * amrex::Real(1.37e-9) * times, y + n * n * amrex::Real(2.71e-9) * times, out);
         }
         if (!ok) { bad |= 1 << k; }
     }

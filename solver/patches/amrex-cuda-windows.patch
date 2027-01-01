@@ -1,0 +1,40 @@
+diff --git a/Src/Base/AMReX_FabArrayCommI.H b/Src/Base/AMReX_FabArrayCommI.H
+index 7ee53a63b..3249ad4e9 100644
+--- a/Src/Base/AMReX_FabArrayCommI.H
++++ b/Src/Base/AMReX_FabArrayCommI.H
+@@ -64,7 +64,7 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
+ #ifdef AMREX_USE_GPU
+         if (Gpu::inLaunchRegion())
+         {
+-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
++#if defined(__CUDACC__) && defined(AMREX_USE_CUDA) && !defined(_WIN32)
+             if (Gpu::inGraphRegion() && !sumboundary)
+             {
+                 FB_local_copy_cuda_graph_1(TheFB, scomp, ncomp);
+@@ -171,7 +171,7 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
+ #ifdef AMREX_USE_GPU
+         if (Gpu::inLaunchRegion())
+         {
+-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
++#if defined(__CUDACC__) && defined(AMREX_USE_CUDA) && !defined(_WIN32)
+             if (std::is_same_v<BUF,value_type> && Gpu::inGraphRegion()) {
+                 FB_pack_send_buffer_cuda_graph(TheFB, scomp, ncomp, send_data, send_size, send_cctc);
+             }
+@@ -201,7 +201,7 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
+ #ifdef AMREX_USE_GPU
+         if (Gpu::inLaunchRegion())
+         {
+-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
++#if defined(__CUDACC__) && defined(AMREX_USE_CUDA) && !defined(_WIN32)
+             if (Gpu::inGraphRegion() && !sumboundary) {
+                 FB_local_copy_cuda_graph_n(TheFB, scomp, ncomp);
+             }
+@@ -299,7 +299,7 @@ FabArray<FAB>::FillBoundary_finish ()
+ #ifdef AMREX_USE_GPU
+         if (Gpu::inLaunchRegion())
+         {
+-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
++#if defined(__CUDACC__) && defined(AMREX_USE_CUDA) && !defined(_WIN32)
+             if (std::is_same_v<BUF,value_type> && Gpu::inGraphRegion() && !sumboundary)
+             {
+                 FB_unpack_recv_buffer_cuda_graph(*TheFB, fbd->scomp, fbd->ncomp,

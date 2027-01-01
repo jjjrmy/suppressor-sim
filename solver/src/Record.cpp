@@ -1,7 +1,6 @@
 #include "Solver.H"
 #include <AMReX_GpuAtomic.H>
 #include <cmath>
-#include <filesystem>
 #include <iomanip>
 
 using namespace amrex;
@@ -36,7 +35,7 @@ void Solver::open_records ()
     for (auto const& w : want) {
         m_tables.emplace_back(w.first, std::ofstream());
         if (m_restart) { continue; }
-        m_tables.back().second.open(m_out + "/" + w.first);
+        m_tables.back().second.open(m_out + "/" + w.first, std::ios::binary);
         m_tables.back().second << w.second << '\n';
     }
     for (auto& t : m_tables) { t.second.precision(8); }
@@ -296,7 +295,7 @@ void Solver::write_heat ()
     const std::size_t n = m_bins.size() / 3;
     const std::string path = m_out + "/wall_heat.csv";
     {
-        std::ofstream f(path + ".tmp");
+        std::ofstream f(path + ".tmp", std::ios::binary);
         f << std::setprecision(8) << "# wall_K=" << m_wall.cold << "\npart,z_m,r_m,area_m2,energy_J,h_J_per_K\n";
         for (std::size_t m = 0; m < n; ++m) {
             if (m_bins[2*n + m] <= 0 && m_bins[n + m] <= 0) { continue; }
@@ -306,9 +305,9 @@ void Solver::write_heat ()
         }
         check_written(f, path + ".tmp");
     }
-    std::filesystem::rename(path + ".tmp", path);
+    move_path(path + ".tmp", path);
     if (m_rec.names.empty()) { return; }
-    std::ofstream f(m_out + "/chambers.json");
+    std::ofstream f(m_out + "/chambers.json", std::ios::binary);
     f << std::setprecision(8) << "{\"wall_K\": " << m_wall.cold << ", \"radius_m\": " << m_rec.r << ", \"chambers\": [";
     for (std::size_t c = 0; c < m_rec.names.size(); ++c) {
         double area = 0;

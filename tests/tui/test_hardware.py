@@ -117,6 +117,19 @@ def test_a_program_may_say_any_letter():
     assert hardware.run([sys.executable, "-c", "print('1⅜ → ü')"], lines.append, local.Stop()) and lines == ["1⅜ → ü"]
 
 
-def test_windows_leaves_runs_to_wsl_and_guncad_bench(computer):
-    computer("Windows", {"nvidia-smi": "NVIDIA H100 80GB HBM3, 9.0"}, "AMD64")
-    assert [one.detect() for one in hardware.BACKENDS] == [None] * 3 and "WSL" in CPU.absent
+def test_windows_builds_with_visual_studio(computer):
+    studio = {str(hardware.VSWHERE): "C:\\Studio"}
+    computer("Windows", {"cmake": "cmake version 4.4.4", "git": "", "nvidia-smi": "NVIDIA GeForce RTX 4090, 8.9", **studio}, "AMD64")
+    device = CPU.detect()
+    assert device.name and METAL.detect() is None and CPU.missing() == []
+    assert [m.fix for m in CUDA.missing()] == ["winget install Nvidia.CUDA --version 12.9"]
+    assert hardware.commands(CUDA, CUDA.detect())[0][4:] == [
+        "solver/build-cuda", "-DAMReX_GPU_BACKEND=CUDA", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CUDA_ARCHITECTURES=89"]
+    configure, build = hardware.commands(CPU, device)
+    assert configure == ["cmake", "-S", "solver", "-B", "solver/build", "-G", "Visual Studio 17 2022", "-T", "ClangCL"]
+    assert build[:5] == ["cmake", "--build", "solver/build", "--config", "Release"]
+    computer("Windows", {}, "AMD64")
+    assert [m.fix.split(" --override")[0] for m in CPU.missing()] == [
+        "winget install Kitware.CMake", "winget install Git.Git", "winget install --force Microsoft.VisualStudio.2022.BuildTools"]
+    computer("Windows", {}, "ARM64")
+    assert CPU.detect() is None

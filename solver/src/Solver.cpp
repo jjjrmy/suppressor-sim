@@ -18,14 +18,14 @@ namespace mixing {
 // The open neighbour that takes over what a closed cell holds: the one ahead of the bullet, else the roomiest.
 // Faces count as -x, +x, -y, +y, -z, +z; -1 means there is none.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-int heir (Array4<int const> const& msk, Array4<Real const> const& v1, Array4<Real const> const& far, IntVect const& iv) noexcept
+int heir (Array4<int const> const& msk, Array4<Real const> const& v1, Array4<Real const> const& beyond, IntVect const& iv) noexcept
 {
     int best = -1;
     Real most = 0;
     for (int q = 5; q >= 0; --q) {
         IntVect o = iv;
         o[q/2] += q % 2 ? 1 : -1;
-        const Real v = msk(o) ? v1(o) : far(o);
+        const Real v = msk(o) ? v1(o) : beyond(o);
         if (v > most) { most = v; best = q; }
         if (q == 5 && best == 5) { break; }
     }
@@ -514,8 +514,8 @@ void Solver::MakeNewLevelFromScratch (int lev, Real, BoxArray const& ba, Distrib
     L.Q.define(ba, dm, NCONS, 3);
     L.give.define(ba, dm, NCONS, 1);
     L.give.setVal(0);
-    L.far.define(ba, dm, 1, 4);
-    L.far.setVal(0);
+    L.beyond.define(ba, dm, 1, 4);
+    L.beyond.setVal(0);
     L.V0.define(ba, dm, 1, 4);
     L.V1.define(ba, dm, 1, 4);
     L.N.define(ba, dm, 1, 2);
@@ -597,18 +597,18 @@ void Solver::init ()
         std::filesystem::create_directories(m_out);
         // The files a checkpoint from an earlier run belongs to are about to be overwritten.
         clear_checkpoints();
-        m_probe_file.open(m_out + "/probes.csv");
+        m_probe_file.open(m_out + "/probes.csv", std::ios::binary);
         m_probe_file << "t_s";
         for (auto const& p : m_probes) { m_probe_file << ",p_" << p.name << ",T_" << p.name; }
         m_probe_file << "\n";
-        m_diag_file.open(m_out + "/diag.csv");
+        m_diag_file.open(m_out + "/diag.csv", std::ios::binary);
         m_diag_file << "step,t_s,dt_s,mass_kg,energy_J,mz_Ns,gas_kg,mass_above_plane_kg,p_max_Pa,p_min_Pa,rho_min,T_max_K,speed_max,bullet_base_m,fixes,plane_flow_kg_per_s,bullet_speed_m_per_s,bullet_push_N"
                     << (m_wall.on ? ",bullet_friction_N,bullet_torque_Nm,wall_friction_N,bullet_heat_W,wall_heat_W" : "") << ",outside_air_kg\n";
     }
 
     build_surface();
     if (!m_restart) { open_records(); }
-    long cells = 0;
+    Long cells = 0;
     for (int lev = 0; lev <= finest_level; ++lev) {
         cells += boxArray(lev).numPts();
         amrex::Print() << "level " << lev << ": dx " << geom[lev].CellSize(0) * 1e3 << " mm, "
@@ -697,7 +697,7 @@ void Solver::init_state ()
     const Turb turb = m_turb;
     const bool handoff = m_has_handoff;
     const Real muzzle = m_muzzle_z;
-    const Real front = base + 0.5 * m_bullet.length, back = base, far = breech;
+    const Real front = base + 0.5 * m_bullet.length, back = base, rear = breech;
     for (int lev = 0; lev <= finest_level; ++lev) {
         auto& L = m_lev[lev];
         auto const dx = geom[lev].CellSizeArray();
@@ -725,8 +725,8 @@ void Solver::init_state ()
                 if (handoff && std::hypot(x, y) < rb) {
                     const Real xm = z - muzzle;
                     // Air in the barrel didn't begin outside, whether or not the hand-off says how it moves.
-                    dyed = dyed && !(xm > far && xm < 0);
-                    if (xm > far && xm < front) {
+                    dyed = dyed && !(xm > rear && xm < 0);
+                    if (xm > rear && xm < front) {
                         const Real p = behind.at(behind.p, xm), T = behind.at(behind.T, xm);
                         const Real s[NPRIM] = {eos.rho_pT(p, T, 1), 0, 0, behind.at(behind.u, xm), p, 1, 0, 0, 0};
                         for (int m = 0; m < NPRIM; ++m) { q[m] = s[m]; }
@@ -1119,7 +1119,7 @@ void Solver::update (int lev, Real dt)
                 auto const& msk = L.mask[mfi].const_array();
                 const GpuArray<Array4<Real const>, 3> ap{L.ap[0][mfi].const_array(), L.ap[1][mfi].const_array(), L.ap[2][mfi].const_array()};
                 auto const& give = L.give[mfi].array();
-                auto const& far = L.far[mfi].const_array();
+                auto const& beyond = L.beyond[mfi].const_array();
                 const Box inside = geom[lev].Domain();
                 // A closed cell can hold gas when the bullet has just covered it, or when it came in from another level.
                 ParallelFor(amrex::grow(bx, 2), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
@@ -1127,13 +1127,13 @@ void Solver::update (int lev, Real dt)
                     for (int q = 0; q < 6; ++q) {
                         IntVect o(i, j, k);
                         o[q/2] += q % 2 ? -1 : 1;
-                        if (!msk(o) || v1(o) > 0 || Q(o,URHO) == 0 || heir(msk, v1, far, o) != q) { continue; }
+                        if (!msk(o) || v1(o) > 0 || Q(o,URHO) == 0 || heir(msk, v1, beyond, o) != q) { continue; }
                         for (int m = 0; m < NCONS; ++m) { Q(i,j,k,m) += Q(o,m); }
                     }
                 });
                 give_ops.eval(bx, gave, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Long> {
                     if (!msk(i,j,k) || v1(i,j,k) > 0 || Q(i,j,k,URHO) == 0) { return {0}; }
-                    const int q = heir(msk, v1, far, IntVect(i, j, k));
+                    const int q = heir(msk, v1, beyond, IntVect(i, j, k));
                     if (q < 0) { return {0}; }
                     IntVect o(i, j, k);
                     o[q/2] += q % 2 ? 1 : -1;
@@ -1164,14 +1164,14 @@ void Solver::update (int lev, Real dt)
                         const int d = q / 2, up = q % 2;
                         o = iv;
                         o[d] += up ? 1 : -1;
-                        return !msk(o) && inside.contains(o) && far(o) > 0 && ap[d](up ? o : iv) > 0;
+                        return !msk(o) && inside.contains(o) && beyond(o) > 0 && ap[d](up ? o : iv) > 0;
                     };
                     IntVect o;
                     if (vol < Real(0.5)) {
                         for (int q = 0; q < 6; ++q) {
                             if (!partner(q, o)) { continue; }
-                            there += far(o) / 6;
-                            for (int m = 0; m < NCONS; ++m) { got[m] += far(o) / 6 * U(o,m); }
+                            there += beyond(o) / 6;
+                            for (int m = 0; m < NCONS; ++m) { got[m] += beyond(o) / 6 * U(o,m); }
                         }
                     }
                     for (int m = 0; m < NCONS; ++m) { h(i,j,k,m) = (sum[m] + got[m]) / (vol + there); }
@@ -1179,7 +1179,7 @@ void Solver::update (int lev, Real dt)
                     for (int q = 0; q < 6; ++q) {
                         if (!partner(q, o)) { continue; }
                         for (int m = 0; m < NCONS; ++m) {
-                            HostDevice::Atomic::Add(&give(o,m), far(o) / 6 / there * (sum[m] - vol * h(i,j,k,m)));
+                            HostDevice::Atomic::Add(&give(o,m), beyond(o) / 6 / there * (sum[m] - vol * h(i,j,k,m)));
                         }
                     }
                     return {1};
@@ -1319,12 +1319,12 @@ void Solver::deposit (int lev, MultiFab& amount)
     }
 }
 
-// Fills far: covered cells from the finer level, cells outside this level from the coarser one.
+// Fills beyond: covered cells from the finer level, cells outside this level from the coarser one.
 void Solver::share_volumes ()
 {
     for (int lev = 0; lev <= finest_level; ++lev) {
         auto& L = m_lev[lev];
-        MultiFab::Copy(L.far, L.V1, 0, 0, 1, 0);
+        MultiFab::Copy(L.beyond, L.V1, 0, 0, 1, 0);
         if (lev < finest_level) {
             auto const& F = m_lev[lev+1];
             MultiFab part(amrex::coarsen(F.U.boxArray(), refRatio(lev)), F.U.DistributionMap(), 1, 0);
@@ -1339,7 +1339,7 @@ void Solver::share_volumes ()
                     for (int n = 0; n < 8; ++n) { p(i,j,k) += v(2*i + (n & 1), 2*j + ((n >> 1) & 1), 2*k + (n >> 2)) / 8; }
                 });
             }
-            L.far.ParallelCopy(part, 0, 0, 1);
+            L.beyond.ParallelCopy(part, 0, 0, 1);
         }
         if (lev > 0) {
             auto const& C = m_lev[lev-1];
@@ -1349,8 +1349,8 @@ void Solver::share_volumes ()
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
-            for (MFIter mfi(L.far); mfi.isValid(); ++mfi) {
-                auto const& f = L.far[mfi].array();
+            for (MFIter mfi(L.beyond); mfi.isValid(); ++mfi) {
+                auto const& f = L.beyond[mfi].array();
                 auto const& a = around[mfi].const_array();
                 const Box own = mfi.validbox();
                 ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
@@ -1358,7 +1358,7 @@ void Solver::share_volumes ()
                 });
             }
         }
-        L.far.FillBoundary(geom[lev].periodicity());
+        L.beyond.FillBoundary(geom[lev].periodicity());
     }
 }
 
@@ -1554,11 +1554,11 @@ void Solver::run ()
         field_due(0);
     }
     auto count_cells = [&] {
-        long n = 0;
+        Long n = 0;
         for (int lev = 0; lev <= finest_level; ++lev) { n += boxArray(lev).numPts(); }
         return n;
     };
-    long cells = count_cells();
+    Long cells = count_cells();
     double updates = 0;
     const double w0 = amrex::second();
     double next_chk = m_chk_wall;

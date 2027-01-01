@@ -4,12 +4,16 @@ SSIM_SOLVER picks another binary than build/ssim_solver, and SSIM_SINGLE=1 says 
 """
 import csv
 import os
-import resource
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
+
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
@@ -42,6 +46,8 @@ def run(name, most_bytes=None, **args):
         # macOS goes through all reserved memory each time the GPU gets work, and AMReX reserves 3/8 of the Mac's.
         defaults["amrex.the_arena_init_size"] = 2**28
     for k, v in (defaults | {k.replace("__", "."): v for k, v in args.items()}).items():
+        # AMReX gives a backslash a meaning of its own.
+        v = v.as_posix() if isinstance(v, Path) else v
         cmd.append(f"{k}=" + (" ".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v)))
     # Python ignores the signal for a file that got too large, and so has the solver to: then the write fails instead.
     full = {"restore_signals": False, "preexec_fn": lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (most_bytes, most_bytes))}
@@ -262,16 +268,23 @@ def test_restart():
     keep = sorted(parts.glob("slice_*.bin"))
     head = (parts / "checkpoint/header").read_bytes()
     try:
-        run("restart_parts", most_bytes=500_000, **args, run__restart=1, run__checkpoint_wall_s=1e-9)
+        if resource:
+            run("restart_parts", most_bytes=500_000, **args, run__restart=1, run__checkpoint_wall_s=1e-9)
+        else:
+            # Windows has no limit for the size of a file, but it doesn't let the solver replace one that is open.
+            (parts / "checkpoint.tmp").mkdir(exist_ok=True)
+            with open(parts / "checkpoint.tmp/held", "w"):
+                run("restart_parts", **args, run__restart=1, run__checkpoint_wall_s=1e-9)
         told = "it went on"
     except RuntimeError as error:
         told = str(error)
-    kept = "VisMF" in told and (parts / "checkpoint/header").read_bytes() == head
+    kept = ("VisMF" if resource else "ssim_solver: ") in told and (parts / "checkpoint/header").read_bytes() == head
     check("A checkpoint that can't be written stops the run and leaves the last one", kept,
           "the last one is untouched" if kept else told[-300:])
     # As if it died halfway through swapping checkpoints.
     (parts / "checkpoint").rename(parts / "checkpoint.old")
-    parts, d = run("restart_parts", **args, run__restart=1)
+    # A checkpoint after every step, so they are swapped many times.
+    parts, d = run("restart_parts", **args, run__restart=1, run__checkpoint_wall_s=1e-9)
     a, b = ((o / "probes.csv").read_bytes() == (whole / "probes.csv").read_bytes() for o in (parts, whole))
     same = a and b and last_slice(parts).read_bytes() == last_slice(whole).read_bytes()
     check("Restart reproduces an unbroken run exactly", same, "%d steps, stopped at 60, %d slices before the stop" % (d["step"][-1], len(keep)))
