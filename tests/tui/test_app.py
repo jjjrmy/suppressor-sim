@@ -107,7 +107,8 @@ def test_quitting_asks_and_stops_the_solver(can_run):
         await pilot.press("n")
         await wait(lambda: getattr(app.screen, "busy", None) == "can")
         await pilot.press("enter")
-        assert app.screen.at == 0 and "still running" in said(app.screen, "#problem"), "only one run at a time"
+        await wait(lambda: "still running" in said(app.screen, "#problem"))
+        assert app.screen.at == 0, "only one run at a time"
         await pilot.press("escape")
         await wait(lambda: isinstance(app.screen, Home))
         await pilot.press("q")
