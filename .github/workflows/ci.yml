@@ -28,3 +28,4 @@ jobs:
       - run: cmake -S solver -B solver/build && cmake --build solver/build -j 4
       - run: TRIAL=0 uv run --locked python solver/tests/run_tests.py thin_gas || true
       - run: uv run --locked python solver/tests/run_tests.py thin_gas || true
+      - run: grep -E '^(level|give)' solver/runs/tests/thin_gas/log.txt

@@ -1236,6 +1236,10 @@ void Solver::update (int lev, Real dt)
 void Solver::hand_over (int lev)
 {
     auto& L = m_lev[lev];
+    if (m_debug && m_step < 4) {
+        amrex::Print() << "give " << lev << " gave " << L.gave << " shares " << L.give.sum(NCONS) << " most " << L.give.max(NCONS) << " mass " << L.give.min(0) << ' ' << L.give.max(0)
+                       << " lowest here " << L.U.min(0) << (lev < finest_level ? " finer " + std::to_string(m_lev[lev+1].U.min(0)) : "") << "\n";
+    }
     if (!L.gave) { return; }
     auto const& period = geom[lev].periodicity();
     if (lev < finest_level) {
