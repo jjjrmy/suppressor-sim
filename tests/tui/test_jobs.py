@@ -143,7 +143,7 @@ def test_the_same_settings_as_the_guide(backend, tmp_path):
     # The guide's file was made on a Mac, and the shot is solved to about 1e-7, so other systems give other last digits.
     made, stored = (flat(json.loads((one / "handoff/handoff.json").read_text())) for one in (folder, tmp_path / "by-hand"))
     assert made.keys() == stored.keys()
-    assert {k: (made[k], v) for k, v in stored.items() if made[k] != (pytest.approx(v, rel=1e-5, abs=1e-9) if isinstance(v, float) else v)} == {}
+    assert {k: (made[k], v) for k, v in stored.items() if made[k] != (pytest.approx(v, rel=1e-5, abs=1e-7) if isinstance(v, float) else v)} == {}
     row = jobs.listed()[0]
     assert (row.name, row.status, row.goes_on) == ("try", "stopped, starts over", True) and (folder / "bare/case.inputs").exists()
     with pytest.raises(ValueError, match="already a run"):
