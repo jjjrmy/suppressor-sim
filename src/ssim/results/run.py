@@ -70,7 +70,7 @@ def read_wall(path: Path) -> tuple[np.ndarray, float, np.ndarray, np.ndarray]:
 
 
 def read_inputs(path: Path) -> dict[str, list[str]]:
-    pairs = (line.split("#")[0].split("=", 1) for line in path.read_text().splitlines())
+    pairs = (line.split("#")[0].split("=", 1) for line in path.read_text(encoding="utf-8").splitlines())
     return {p[0].strip(): p[1].split() for p in pairs if len(p) == 2}
 
 

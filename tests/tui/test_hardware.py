@@ -3,6 +3,8 @@
 import os
 import platform
 import shutil
+import sys
+import time
 
 import pytest
 
@@ -68,7 +70,7 @@ def test_missing_tools_come_with_a_command(computer, monkeypatch, tmp_path):
 
 
 def test_a_program_that_is_not_there():
-    assert hardware.said("no-such-program-here") is None and hardware.said("false") is None
+    assert hardware.said("no-such-program-here") is None and hardware.said(sys.executable, "-c", "raise SystemExit(1)") is None
 
 
 def test_which_build_can_be_used(tmp_path, monkeypatch):
@@ -94,9 +96,27 @@ def test_which_build_can_be_used(tmp_path, monkeypatch):
 
 def test_a_build_passes_on_its_lines_and_stops_at_a_failure(monkeypatch):
     lines, stop = [], local.Stop()
-    monkeypatch.setattr(hardware, "commands", lambda *_: [["sh", "-c", "echo one; exit 3"], ["echo", "two"]])
+    monkeypatch.setattr(hardware, "commands", lambda *_: [[sys.executable, "-c", "print('one'); raise SystemExit(3)"], [sys.executable, "-c", "print('two')"]])
     assert not hardware.build(CPU, hardware.Device("x"), lines.append, stop) and lines[1:] == ["one"]
-    stop()
-    # Asked to stop before it began, it ends at once, with all it started.
-    monkeypatch.setattr(hardware, "commands", lambda *_: [["sh", "-c", "sleep 60 & sleep 60"]])
-    assert not hardware.build(CPU, hardware.Device("x"), lines.append, stop)
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_stopping_a_build_ends_all_it_started(monkeypatch, before):
+    # The second program holds on to the output, so reading it only ends once that one is gone too.
+    second = "import time; print('up', flush=True); time.sleep(90)"
+    monkeypatch.setattr(hardware, "commands", lambda *_: [[sys.executable, "-c", f"import subprocess, sys; subprocess.run([sys.executable, '-c', {second!r}], stdout=sys.stdout)"]])
+    lines, stop, began = [], local.Stop(), time.monotonic()
+    if before:
+        stop()
+    assert not hardware.build(CPU, hardware.Device("x"), lambda line: (lines.append(line), line == "up" and stop()), stop)
+    assert time.monotonic() - began < 60 and (before or lines[1:] == ["up"])
+
+
+def test_a_program_may_say_any_letter():
+    lines = []
+    assert hardware.run([sys.executable, "-c", "print('1⅜ → ü')"], lines.append, local.Stop()) and lines == ["1⅜ → ü"]
+
+
+def test_windows_leaves_runs_to_wsl_and_guncad_bench(computer):
+    computer("Windows", {"nvidia-smi": "NVIDIA H100 80GB HBM3, 9.0"}, "AMD64")
+    assert [one.detect() for one in hardware.BACKENDS] == [None] * 3 and "WSL" in CPU.absent

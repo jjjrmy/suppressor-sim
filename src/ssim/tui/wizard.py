@@ -1,6 +1,7 @@
 """A new run, one question at a time: where it runs, the can, the shot, the detail, and a last look before it starts."""
 
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -41,6 +42,12 @@ ENDS = {"auto": "found from its holes", "rear": "the low end of its axis", "fron
 
 # --- pieces -----------------------------------------------------------------------------------------------------------
 
+def parts(typed: str) -> tuple[str, str]:
+    """A typed path up to its last slash, and the rest. Windows has two kinds of slash."""
+    at = max(typed.rfind("/"), typed.rfind(os.sep)) + 1
+    return typed[:at], typed[at:]
+
+
 class FilePath(Suggester):
     """Completes the path of a file or a folder on the way to it"""
 
@@ -50,14 +57,14 @@ class FilePath(Suggester):
 
     async def get_suggestion(self, value: str) -> str | None:
         found = entries(value, self.kinds) if value else []
-        return f"{value[:value.rfind('/') + 1]}{found[0].name}{'/' if found[0].is_dir() else ''}" if found else None
+        return f"{parts(value)[0]}{found[0].name}{'/' if found[0].is_dir() else ''}" if found else None
 
 
 def entries(value: str, kinds: tuple[str, ...] = KINDS) -> list[Path]:
     """The files of these kinds, then the folders, that what is typed can still become"""
-    folder, _, start = value.rpartition("/")
+    folder, start = parts(value)
     try:
-        found = sorted(p for p in Path(f"{folder}/" if "/" in value else ".").expanduser().iterdir() if p.name.startswith(start) and not p.name.startswith("."))
+        found = sorted(p for p in Path(folder or ".").expanduser().iterdir() if p.name.startswith(start) and not p.name.startswith("."))
         return [p for p in found if p.suffix.lower() in kinds and p.is_file()] + [p for p in found if p.is_dir()]
     except (OSError, RuntimeError):
         return []
@@ -170,7 +177,7 @@ class OpenFile(ModalScreen[Path]):
         if path.is_file() or (path / "run.json").is_file():
             self.dismiss(path.absolute())
         else:
-            box.value = f"{box.value[:box.value.rfind('/') + 1]}{path.name}/"
+            box.value = f"{parts(box.value)[0]}{path.name}/"
             box.focus()
             box.cursor_position = len(box.value)
 
@@ -487,7 +494,7 @@ class Wizard(Screen):
                 add(path, Content.assemble(path.name, (f"  used before, in {short(path.parent)}", DIM)))
         # The commands run from the repo's folder, which may be another one.
         whole = self.can is not None and self.can.is_file()
-        for path in (p.absolute() for p in entries(typed[:typed.rfind("/") + 1] if whole else typed)[:200]):
+        for path in (p.absolute() for p in entries(parts(typed)[0] if whole else typed)[:200]):
             if path not in self.cans:
                 add(path, Content(f"{path.name}/").stylize(DIM) if path.is_dir() else Content.assemble(path.name, ("  here" if not typed else "", DIM)))
         box.clear_options()
@@ -505,8 +512,7 @@ class Wizard(Screen):
             self._suggest_name()
             self.query_one("#next").focus()
         elif path.is_dir():
-            typed = box.value
-            box.value = f"{typed[:typed.rfind('/') + 1]}{path.name}/"
+            box.value = f"{parts(box.value)[0]}{path.name}/"
             box.focus()
             box.cursor_position = len(box.value)
         else:
@@ -532,7 +538,7 @@ class Wizard(Screen):
         if self._can_known():
             self.action_next()
         elif self.can and self.can.is_dir():
-            box.value = box.value.rstrip("/") + "/"
+            box.value = box.value.rstrip("/" + os.sep) + "/"
             box.cursor_position = len(box.value)
         elif self.can and self.can.is_file():
             if not self.reading:
@@ -818,7 +824,7 @@ class Wizard(Screen):
 def short(path: Path) -> str:
     """With ~ for the home folder"""
     path = path.expanduser().absolute()
-    return f"~/{path.relative_to(Path.home())}" if path.is_relative_to(Path.home()) else str(path)
+    return f"~/{path.relative_to(Path.home()).as_posix()}" if path.is_relative_to(Path.home()) else str(path)
 
 
 def _recent_file() -> Path:

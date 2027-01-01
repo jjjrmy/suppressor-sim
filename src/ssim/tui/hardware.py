@@ -6,6 +6,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ CMAKE, CUDA = (3, 25), (12, 2)
 # Compute capabilities of cards with fast 64-bit maths (P100, V100, A100, H100) and of the others. A card on neither list gets no note.
 FAST_64 = {"6.0", "7.0", "8.0", "9.0"}
 SLOW_64 = {"6.1", "7.5", "8.6", "8.9", "12.0"}
+WSL = "Needs WSL, as the solver has no Windows version"
 
 
 @dataclass(frozen=True)
@@ -61,7 +63,7 @@ class Backend:
 def said(*command: str) -> str | None:
     """What a program prints, or None when it isn't there or fails"""
     try:
-        r = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        r = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=15)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
@@ -117,6 +119,8 @@ def _cpu_tools() -> list[Missing]:
 # --- devices ----------------------------------------------------------------------------------------------------------
 
 def _nvidia() -> Device | None:
+    if platform.system() == "Windows":
+        return None
     lines = (said("nvidia-smi", "--query-gpu=name,compute_cap", "--format=csv,noheader") or "").splitlines()
     if not lines:
         return None
@@ -139,7 +143,9 @@ def _metal() -> Device | None:
     return Device(name, (f"-DCMAKE_CXX_COMPILER={shutil.which('acpp') or 'acpp'}",), times_h100=(5, 10))
 
 
-def _cpu() -> Device:
+def _cpu() -> Device | None:
+    if platform.system() == "Windows":
+        return None
     options = (f"-DOpenMP_ROOT={LIBOMP}", "-DCMAKE_CXX_FLAGS=-mcpu=native") if platform.system() == "Darwin" and platform.machine() == "arm64" else ()
     name = said("sysctl", "-n", "machdep.cpu.brand_string") if platform.system() == "Darwin" else platform.processor() or platform.machine()
     return Device(name or "CPU", options)
@@ -147,9 +153,9 @@ def _cpu() -> Device:
 
 # Best first: the first one found is suggested.
 BACKENDS = (
-    Backend("cuda", "NVIDIA GPU", "CUDA", "build-cuda", _nvidia, _cuda_tools, "No NVIDIA GPU found (nvidia-smi doesn't answer)"),
+    Backend("cuda", "NVIDIA GPU", "CUDA", "build-cuda", _nvidia, _cuda_tools, WSL if sys.platform == "win32" else "No NVIDIA GPU found (nvidia-smi doesn't answer)"),
     Backend("metal", "Apple GPU, through Metal", "SYCL", "build-metal", _metal, _metal_tools, "Needs a Mac with Apple silicon"),
-    Backend("cpu", "CPU", "NONE", "build", _cpu, _cpu_tools),
+    Backend("cpu", "CPU", "NONE", "build", _cpu, _cpu_tools, WSL),
 )
 
 
@@ -190,14 +196,17 @@ def commands(backend: Backend, device: Device) -> list[list[str]]:
 
 def run(command: list[str], tell: Callable[[str], None], stop: local.Stop) -> bool:
     """Run a command in the repo, passing on each line. `stop` ends it and what it started."""
-    process = subprocess.Popen(command, cwd=case.ROOT, text=True, errors="replace", bufsize=1, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, process_group=0)
-    stop.watch(_Group(process))
+    # Python on Windows would use an old character set for a pipe and for files.
+    process = subprocess.Popen(command, cwd=case.ROOT, env=os.environ | {"PYTHONUTF8": "1"}, encoding="utf-8", errors="replace", bufsize=1,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, process_group=0)
+    whole = local.tree(process) if sys.platform == "win32" else _Group(process)
+    stop.watch(whole)
     try:
         for line in process.stdout:
             tell(line.rstrip("\n"))
         return process.wait() == 0 and not stop.asked
     finally:
-        _Group(process).kill()
+        whole.kill()
         process.wait()
 
 

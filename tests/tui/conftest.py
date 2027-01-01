@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import made
@@ -26,20 +27,47 @@ refine.far.level = 3
 refine.can.level = 5
 """
 # With `slow` beside it, it goes on until it is killed, and finishes when it is started again from its checkpoint.
-SOLVER = """#!/bin/sh
-echo "precision: single"
-case "$*" in *run.restart=1*) again=yes; echo "restarted at step 1" ;; esac
-[ -f broken ] && echo "Abort: NaN" && exit 1
-if [ -f slow ] && [ -z "$again" ]; then
-  cp "{made}/$(basename "$PWD")"/out/slice_0000[01].bin out
-  mkdir -p out/checkpoint; echo 1 > out/checkpoint/header
-  n=100
-  while :; do n=$((n+1)); echo "step $n t 0.$n ms dt 1 wall $n s, 3e7 cell-steps/s, fixes 0"; sleep 0.05; done
-fi
-cp -R "{made}/$(basename "$PWD")/out/." out.new; rm out.new/log.txt; cp -R out.new/. out; rm -r out.new out/checkpoint 2>/dev/null
-echo "step 999 t 7 ms dt 1 wall 2 s, 3e7 cell-steps/s, fixes 0"
-echo "done: 999 steps, 2 s"
+SOLVER = """
+import shutil, sys, time
+from pathlib import Path
+
+made, out, again = Path(sys.argv[1]) / Path.cwd().name / "out", Path("out"), "run.restart=1" in sys.argv
+
+
+def say(line):
+    print(line, flush=True)
+
+
+say("precision: single")
+if again:
+    say("restarted at step 1")
+if Path("broken").exists():
+    say("Abort: NaN")
+    sys.exit(1)
+if Path("slow").exists() and not again:
+    for name in ("slice_00000.bin", "slice_00001.bin"):
+        shutil.copy(made / name, out)
+    (out / "checkpoint").mkdir(exist_ok=True)
+    n = 100
+    while True:
+        n += 1
+        (out / "checkpoint/header").write_text(str(n))
+        say(f"step {n} t 0.{n} ms dt 1 wall {n} s, 3e7 cell-steps/s, fixes 0")
+        time.sleep(0.05)
+shutil.copytree(made, out, ignore=shutil.ignore_patterns("log.txt"), dirs_exist_ok=True)
+shutil.rmtree(out / "checkpoint", ignore_errors=True)
+say("step 999 t 7 ms dt 1 wall 2 s, 3e7 cell-steps/s, fixes 0")
+say("done: 999 steps, 2 s")
 """
+WINDOWS = sys.platform == "win32"
+
+
+class StandIn(hardware.Backend):
+    """Windows only starts a script with the right ending. It is then one program started by another, which stopping has to end too."""
+
+    @property
+    def solver(self) -> Path:
+        return self.build / ("ssim_solver.cmd" if WINDOWS else "ssim_solver")
 
 
 @pytest.fixture(scope="session")
@@ -51,11 +79,13 @@ def results(tmp_path_factory):
 def backend(tmp_path, monkeypatch):
     folder = tmp_path / "build"
     folder.mkdir()
-    solver = folder / "ssim_solver"
-    solver.write_text(SOLVER.replace("{made}", str(tmp_path / "made")))
-    solver.chmod(0o755)
+    script = folder / "solver.py"
+    script.write_text(SOLVER)
     (folder / "CMakeCache.txt").write_text("AMReX_GPU_BACKEND:STRING=NONE\n")
-    found = hardware.Backend("cpu", "Stand-in", "NONE", str(folder), lambda: hardware.Device("Test machine"), list)
+    found = StandIn("cpu", "Stand-in", "NONE", str(folder), lambda: hardware.Device("Test machine"), list)
+    command = f'"{sys.executable}" "{script}" "{tmp_path / "made"}"'
+    found.solver.write_text(f"@{command} %*\n" if WINDOWS else f'#!/bin/sh\nexec {command} "$@"\n')
+    found.solver.chmod(0o755)
     monkeypatch.setattr(hardware, "BACKENDS", (found,))
     monkeypatch.setattr(commands, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(local, "device", lambda gpu: "Test machine")

@@ -111,6 +111,15 @@ To open a results file directly, run `uv run ssim tui my-can.gcsim`, or press `o
 | `g` | Another way to draw the pictures, if they look wrong |
 | `?` | Every key, and the credits |
 
+**On Windows,** use Windows Terminal 1.22 or newer, or WezTerm. Both can show sharp images, and there is no Ghostty for Windows. Install git and uv in PowerShell, open a new window, and then run the commands above:
+
+```powershell
+winget install Git.Git
+winget install astral-sh.uv
+```
+
+You can look at results and open GunCAD Bench. The solver has no Windows version, so to run cans on your own computer, install [WSL](https://learn.microsoft.com/windows/wsl/install) and use the app inside it.
+
 ### A. Your own simulator on Modal
 
 ```sh

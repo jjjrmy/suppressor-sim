@@ -24,6 +24,8 @@ KITTY = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
 QUESTIONS = "\x1b[16t\x1b[>0q\x1b[c"
 CHUNK = 4096
 USUAL_CELL = (8, 17)
+# Of the events a Windows console has
+KEY_EVENT = 1
 
 
 @dataclass(frozen=True)
@@ -51,8 +53,15 @@ def understood(answer: str, env: dict[str, str]) -> Terminal:
     return Terminal("blocks", cell)
 
 
+def _whole(answer: str) -> bool:
+    """The last question is answered"""
+    return bool(re.search(r"\x1b\[\?[\d;]+c", answer))
+
+
 def ask(wait_s: float = 0.6) -> Terminal:
     """Ask the terminal itself. Has to come before anything else reads the keyboard."""
+    if sys.platform == "win32":
+        return understood(_ask_windows(wait_s), dict(os.environ))
     try:
         import termios
         import tty
@@ -69,7 +78,7 @@ def ask(wait_s: float = 0.6) -> Terminal:
         # Apple's Terminal prints the first one instead of taking it as a question.
         sys.__stdout__.write(QUESTIONS if os.environ.get("TERM_PROGRAM") == "Apple_Terminal" else KITTY + QUESTIONS)
         sys.__stdout__.flush()
-        while (left := until - time.monotonic()) > 0 and not re.search(rb"\x1b\[\?[\d;]+c", answer):
+        while (left := until - time.monotonic()) > 0 and not _whole(answer.decode("latin-1")):
             if select.select([there], [], [], left)[0]:
                 answer += os.read(there, 1024)
     finally:
@@ -81,6 +90,41 @@ def ask(wait_s: float = 0.6) -> Terminal:
         if wide and tall and rows and columns:
             return Terminal(found.kind, (wide // columns, tall // rows))
     return found
+
+
+def _ask_windows(wait_s: float) -> str:
+    from ctypes import byref, wintypes
+
+    from textual.drivers import win32
+
+    try:
+        if not (sys.__stdin__.isatty() and sys.__stdout__.isatty()):
+            return ""
+        before = win32.get_console_mode(sys.__stdin__), win32.get_console_mode(sys.__stdout__)
+    except (OSError, ValueError, AttributeError):
+        return ""
+    there, answer, until = win32.GetStdHandle(win32.STD_INPUT_HANDLE), "", time.monotonic() + wait_s
+    try:
+        # A console that knows no questions would print them.
+        if not win32.set_console_mode(sys.__stdout__, before[1] | win32.ENABLE_VIRTUAL_TERMINAL_PROCESSING) or not win32.set_console_mode(sys.__stdin__, win32.ENABLE_VIRTUAL_TERMINAL_INPUT):
+            return ""
+        # Without the one about Kitty pictures, which older consoles print and no terminal here needs.
+        sys.__stdout__.write(QUESTIONS)
+        sys.__stdout__.flush()
+        events, count = (win32.INPUT_RECORD * 256)(), wintypes.DWORD()
+        while (left := until - time.monotonic()) > 0 and not _whole(answer):
+            # Reading waits for ever when there is nothing, and would then take the first key typed.
+            if win32.wait_for_handles([wintypes.HANDLE(there)], int(left * 1000) + 1) is None:
+                continue
+            win32.KERNEL32.ReadConsoleInputW(wintypes.HANDLE(there), byref(events), len(events), byref(count))
+            keys = [one.Event.KeyEvent for one in events[:count.value] if one.EventType == KEY_EVENT]
+            answer += "".join(key.uChar.UnicodeChar for key in keys if key.bKeyDown)
+        return answer
+    finally:
+        # A late answer must not turn up as typing.
+        win32.KERNEL32.FlushConsoleInputBuffer(wintypes.HANDLE(there))
+        win32.set_console_mode(sys.__stdin__, before[0])
+        win32.set_console_mode(sys.__stdout__, before[1])
 
 
 def _window(there: int) -> tuple[int, int, int, int]:
@@ -103,6 +147,9 @@ def picture(kind: str, image: Image.Image, columns: int, rows: int, cell: tuple[
 
 def placed(drawn: str, x: int, y: int) -> str:
     """A picture's characters at a place on the screen, leaving the cursor where it was"""
+    # Windows only tells WezTerm where the cursor is while it shows.
+    if sys.platform == "win32" and drawn.startswith("\x1b]1337;"):
+        drawn = f"\x1b[?25h{drawn}\x1b[?25l"
     return f"\x1b7\x1b[{y + 1};{x + 1}H{drawn}\x1b8"
 
 

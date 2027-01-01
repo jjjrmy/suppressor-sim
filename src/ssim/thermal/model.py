@@ -46,7 +46,7 @@ class Material:
 
 @cache
 def materials() -> dict[str, Material]:
-    data = yaml.safe_load((Path(__file__).parent / "materials.yaml").read_text())
+    data = yaml.safe_load((Path(__file__).parent / "materials.yaml").read_text(encoding="utf-8"))
     sources = data.pop("sources")
     for name, m in data.items():
         if missing := set(m["sources"]) - set(sources):

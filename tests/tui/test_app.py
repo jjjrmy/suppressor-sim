@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import replace
 
 import pytest
 from made import until
@@ -146,9 +147,9 @@ def test_stop_and_go_on(can_run):
 def test_missing_tools_and_a_build(backend, monkeypatch):
     lacks = [hardware.Missing("CMake", "brew install cmake")]
     backend.solver.unlink()
-    other = hardware.Backend("cpu", "Stand-in", "NONE", backend.folder, backend.detect, lambda: list(lacks))
+    other = replace(backend, missing=lambda: list(lacks))
     monkeypatch.setattr(hardware, "BACKENDS", (other,))
-    monkeypatch.setattr(hardware, "commands", lambda *_: [["sh", "-c", f"echo compiling; touch {backend.solver}"]])
+    monkeypatch.setattr(hardware, "commands", lambda *_: [[sys.executable, "-c", "import sys; print('compiling'); open(sys.argv[1], 'w')", str(backend.solver)]])
     app = App()
 
     async def steps(pilot, wait):
@@ -172,7 +173,7 @@ def test_the_command_line_needs_no_textual():
     assert done.returncode and "uv sync" in done.stderr
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a Unix terminal")
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a Unix terminal: Python has no pty on Windows")
 def test_closing_the_window_stops_the_solver(can_run, backend):
     import pty
 

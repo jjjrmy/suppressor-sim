@@ -14,14 +14,14 @@ PACKAGES = Path(__file__).resolve().parents[2]
 
 
 def read_inputs(path: Path) -> dict[str, str]:
-    lines = (line.split("#")[0] for line in path.read_text().splitlines())
+    lines = (line.split("#")[0] for line in path.read_text(encoding="utf-8").splitlines())
     return {k.strip(): v.strip() for k, v in (line.split("=", 1) for line in lines if "=" in line)}
 
 
 def make_inputs(geometry: Path, output: Path, options: list[str]) -> None:
     """Let the solver's own case maker write the inputs."""
     r = subprocess.run([sys.executable, str(ROOT / "solver/tools/make_case.py"), str(geometry), str(output), *options],
-                       capture_output=True, text=True, env=os.environ | {"PYTHONPATH": os.pathsep.join(filter(None, [str(PACKAGES), os.environ.get("PYTHONPATH")]))})
+                       capture_output=True, encoding="utf-8", env=os.environ | {"PYTHONUTF8": "1", "PYTHONPATH": os.pathsep.join(filter(None, [str(PACKAGES), os.environ.get("PYTHONPATH")]))})
     if r.returncode:
         raise ValueError((r.stderr or r.stdout).strip().splitlines()[-1])
     print(r.stdout, end="")
@@ -71,7 +71,7 @@ def prepare(case: Path, folder: Path, options: list[str], settings: list[str], g
             if case.is_dir():
                 p["amr.grid_eff"] = "0.7"
         p |= dict(_pair(s) for s in settings)
-        (folder / "case.inputs").write_text("".join(f"{k} = {v}\n" for k, v in p.items()))
+        (folder / "case.inputs").write_text("".join(f"{k} = {v}\n" for k, v in p.items()), encoding="utf-8")
         (folder / "made.inputs").unlink(missing_ok=True)
     except BaseException:
         shutil.rmtree(folder)

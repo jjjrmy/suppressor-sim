@@ -1,8 +1,10 @@
 """`ssim run --local`: a run on this computer, in the same kind of folder as one from Modal."""
 
+import os
 import platform
 import re
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -14,9 +16,13 @@ from ssim.cloud import case, remote
 try:
     import fcntl
 except ImportError:  # Windows
+    import msvcrt
+
     fcntl = None
 
 TELL_S = 60
+# The byte of a log that is locked on Windows, where nobody else can read what is locked. No log gets this long.
+LOCKED = 1 << 30
 
 
 def on_gpu(solver: Path) -> bool:
@@ -50,6 +56,15 @@ def memory(solver: Path) -> list[str]:
     return ["amrex.the_arena_init_size=268435456"] if platform.system() == "Darwin" and on_gpu(solver) else []
 
 
+def tree(process: subprocess.Popen):
+    """What to `kill` to end a program. On Windows that takes along all it started."""
+    if sys.platform != "win32":
+        return process
+    from ssim.cloud.windows import Job
+
+    return Job(process)
+
+
 class Stop:
     """Lets another thread end a run. Like Ctrl-C, it leaves the last checkpoint."""
 
@@ -70,11 +85,13 @@ class Stop:
 
 
 def _claim(log) -> bool:
-    """Lock a run's log, or say that somebody else has. The solver holds the lock too, so it outlives a crash of this program for as long as the solver does."""
-    if fcntl is None:
-        return True
+    """Lock a run's log, or say that somebody else has. The solver holds the lock too, so it outlives a crash of this program for as long as the solver does. On Windows neither outlives it."""
     try:
-        fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl:
+            fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            os.lseek(log.fileno(), LOCKED, os.SEEK_SET)
+            msvcrt.locking(log.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
         return False
     return True
@@ -106,7 +123,7 @@ def go(folder: Path, solver: Path, hours: float | None, settings: list[str], tel
     run, out = case.load(folder), folder / "out"
     out.mkdir(exist_ok=True)
     began, tail, now = time.time(), [], {}
-    with open(out / "log.txt", "a") as log:
+    with open(out / "log.txt", "a", encoding="utf-8") as log:
         if not _claim(log):
             raise ValueError(f"{run['name']} is already running")
         # A solver killed while it changed checkpoints leaves the whole one under another name.
@@ -115,10 +132,11 @@ def go(folder: Path, solver: Path, hours: float | None, settings: list[str], tel
         if not resume:
             log.truncate(0)
         command = [str(solver), "case.inputs", "run.out=out", f"run.wall_limit_s={hours * 3600 if hours else -1}", *memory(solver), *settings, *(["run.restart=1"] if resume else [])]
-        process = subprocess.Popen(command, cwd=folder, text=True, bufsize=1, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        process = subprocess.Popen(command, cwd=folder, encoding="utf-8", errors="replace", bufsize=1, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    **({"pass_fds": (log.fileno(),)} if fcntl else {}))
+        whole = tree(process)
         if stop:
-            stop.watch(process)
+            stop.watch(whole)
         # Lets the screen sleep, but not the Mac.
         awake = subprocess.Popen(["caffeinate", "-i", "-w", str(process.pid)]) if platform.system() == "Darwin" else None
         try:
@@ -137,7 +155,7 @@ def go(folder: Path, solver: Path, hours: float | None, settings: list[str], tel
         except KeyboardInterrupt:
             code = None
         finally:
-            process.kill()
+            whole.kill()
             process.wait()
             if awake:
                 awake.kill()

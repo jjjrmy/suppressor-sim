@@ -1,13 +1,20 @@
 """The scene, the renderer and the ways a terminal draws a picture, on invented gas."""
 
+import ast
 import base64
+import ctypes
 import io
 import re
+import subprocess
+import sys
+import time
 import zlib
+from types import SimpleNamespace
 
 import made
 import numpy as np
 import pytest
+import textual.drivers
 from PIL import Image
 
 from ssim.geometry import plain
@@ -142,6 +149,9 @@ def test_gas_fades_out_where_the_saved_part_ends(found, monkeypatch):
     ("\x1b[6;20;10t\x1bP>|iTerm2 3.5\x1b\\\x1b[?62;4c", {}, "iterm"),
     ("\x1b_Gi=31;OK\x1b\\\x1b[6;20;10t\x1b[?65;c", {"TERM_PROGRAM": "WezTerm"}, "iterm"),
     ("\x1b[6;20;10t\x1b[?62;4;22c", {"TERM": "foot"}, "sixel"),
+    # Windows Terminal from 1.22 on, and before
+    ("\x1b[6;20;10t\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c", {"WT_SESSION": "x"}, "sixel"),
+    ("\x1b[6;20;10t\x1b[?61;6;7;22;23;24;28;32;42c", {"WT_SESSION": "x"}, "blocks"),
     ("\x1b[6;20;10t\x1b[?64;1;2c", {"TERM_PROGRAM": "Apple_Terminal"}, "blocks")])
 def test_what_a_terminal_can_draw(answer, env, kind):
     assert terminal.understood(answer, env) == terminal.Terminal(kind, (10, 20))
@@ -150,6 +160,70 @@ def test_what_a_terminal_can_draw(answer, env, kind):
 def test_tmux_and_silence_get_blocks():
     assert terminal.understood("", {}) == terminal.Terminal()
     assert terminal.understood("\x1b[?1;2c", {"TMUX": "/tmp/x", "LC_TERMINAL": "iTerm2"}).kind == "blocks"
+
+
+@pytest.fixture
+def console(monkeypatch):
+    """A Windows console that gives `answer` as one key event for each character"""
+    there = SimpleNamespace(answer="", modes={"in": 7, "out": 3}, old=False, flushed=0, printed=[])
+
+    class Record(ctypes.Structure):
+        _fields_ = [("EventType", ctypes.c_int), ("Event", ctypes.py_object)]
+
+    def read(_, events, most, count):
+        part, there.answer = there.answer[:most], there.answer[most:]
+        for n, letter in enumerate(part):
+            events._obj[n].EventType, events._obj[n].Event = 1, SimpleNamespace(KeyEvent=SimpleNamespace(bKeyDown=1, uChar=SimpleNamespace(UnicodeChar=letter)))
+        count._obj.value = len(part)
+
+    def change(file, mode):
+        if not there.old:
+            there.modes[file.name] = mode
+        return not there.old
+
+    def flush(_):
+        there.flushed += 1
+
+    fake = SimpleNamespace(
+        STD_INPUT_HANDLE=-10, ENABLE_VIRTUAL_TERMINAL_PROCESSING=4, ENABLE_VIRTUAL_TERMINAL_INPUT=512, INPUT_RECORD=Record, GetStdHandle=lambda _: 1,
+        get_console_mode=lambda file: there.modes[file.name], set_console_mode=change,
+        wait_for_handles=lambda handles, ms: handles[0] if there.answer else time.sleep(ms / 1000),
+        KERNEL32=SimpleNamespace(ReadConsoleInputW=read, FlushConsoleInputBuffer=flush))
+    monkeypatch.setattr(textual.drivers, "win32", fake, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "__stdin__", SimpleNamespace(name="in", isatty=lambda: True))
+    monkeypatch.setattr(sys, "__stdout__", SimpleNamespace(name="out", isatty=lambda: True, write=there.printed.append, flush=lambda: None))
+    for name in ("TERM_PROGRAM", "LC_TERMINAL", "TMUX"):
+        monkeypatch.delenv(name, raising=False)
+    return there
+
+
+def test_windows_terminal_is_asked(console):
+    console.answer = "\x1b[6;20;10t\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c"
+    assert terminal.ask() == terminal.Terminal("sixel", (10, 20))
+    assert console.printed == [terminal.QUESTIONS] and console.modes == {"in": 7, "out": 3} and console.flushed == 1
+
+
+def test_a_windows_console_that_is_silent_or_old(console):
+    assert terminal.ask(0.05) == terminal.Terminal() and console.modes == {"in": 7, "out": 3} and console.flushed == 1
+    console.old, console.printed = True, []
+    assert terminal.ask() == terminal.Terminal() and not console.printed
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs the console of Windows")
+def test_a_real_windows_console_answers(tmp_path):
+    code = "import msvcrt, sys; from pathlib import Path; from ssim.tui import terminal; Path(sys.argv[1]).write_text(repr((terminal._ask_windows(10), msvcrt.kbhit())))"
+    subprocess.run([sys.executable, "-c", code, str(tmp_path / "said")], creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=60, check=True)
+    said, left = ast.literal_eval((tmp_path / "said").read_text())
+    assert terminal._whole(said) and not left
+
+
+def test_wezterm_on_windows_gets_its_cursor_shown(monkeypatch):
+    picture, sixel = "\x1b]1337;File=:\x07", "\x1bP0;1q\x1b\\"
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert terminal.placed(picture, 1, 2) == f"\x1b7\x1b[3;2H{picture}\x1b8"
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert terminal.placed(picture, 1, 2) == f"\x1b7\x1b[3;2H\x1b[?25h{picture}\x1b[?25l\x1b8" and terminal.placed(sixel, 1, 2) == f"\x1b7\x1b[3;2H{sixel}\x1b8"
 
 
 @pytest.fixture(scope="module")

@@ -112,7 +112,7 @@ def _key(text: str) -> str:
 
 def load_threads(data_dir: Path = DATA_DIR) -> dict[str, Thread]:
     path = data_dir / "threads" / "threads.yaml"
-    doc = yaml.safe_load(path.read_text())
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     threads = {}
     for item in doc["threads"]:
         if item["source"] not in doc["sources"]:
@@ -285,7 +285,7 @@ GENERIC_ADAPTERS = (
 def read_entries(data_dir: Path = DATA_DIR) -> dict[str, dict]:
     entries = {}
     for path in sorted((data_dir / "mounts").glob("*.yaml")):
-        doc = yaml.safe_load(path.read_text())
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         if doc.get("id") != path.stem:
             raise ValueError(f"{path.name}: id {doc.get('id')!r} doesn't match the file name")
         entries[doc["id"]] = doc
@@ -333,7 +333,7 @@ def load_mount(ref: str | Path | dict, barrel_thread: str | dict | None = None, 
         return mount
     if Path(text).suffix in (".yaml", ".yml", ".json"):
         path = Path(text)
-        return build_mount(_with_base(yaml.safe_load(path.read_text()), data_dir), threads, barrel_thread, base=path.parent, custom=True)
+        return build_mount(_with_base(yaml.safe_load(path.read_text(encoding="utf-8")), data_dir), threads, barrel_thread, base=path.parent, custom=True)
     entries = read_entries(data_dir)
     if text not in entries:
         raise ValueError(f"unknown mount {text!r}; see `ssim mounts list`")

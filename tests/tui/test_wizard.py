@@ -122,6 +122,11 @@ def test_a_file_is_found_read_and_remembered(backend, tmp_path, monkeypatch):
     assert wizard.entries(f"{cans}/") == [cans / "bad.stl", cans / "good.stl", cans / "older"] and wizard.entries("/nowhere/x") == []
 
 
+def test_paths_with_the_slashes_of_windows(monkeypatch):
+    monkeypatch.setattr(wizard.os, "sep", "\\")
+    assert [wizard.parts(typed) for typed in (r"C:\cans\go", r"~/cans\x/go", "go")] == [("C:\\cans\\", "go"), ("~/cans\\x/", "go"), ("", "go")]
+
+
 def test_a_can_the_bullet_hits(backend):
     """With the real check"""
     app = App()

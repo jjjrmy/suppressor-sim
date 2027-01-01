@@ -1,10 +1,10 @@
 """A run from the case to the results file, with a stand-in for the solver."""
 
 import json
-import signal
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 
 import pytest
@@ -102,9 +102,14 @@ def test_no_solver_outlives_a_crash(can_run, backend):
     program = subprocess.Popen([sys.executable, "-c", code])
     log = folder / "out/log.txt"
     until(lambda: log.exists() and "step 105" in log.read_text())
-    program.send_signal(signal.SIGKILL)
+    program.kill()
     program.wait()
     until(lambda: not local.busy(folder))
+    time.sleep(0.5)
+    header = folder / "out/checkpoint/header"
+    last = header.read_text()
+    time.sleep(0.5)
+    assert header.read_text() == last, "the solver goes on"
     assert local.can_go_on(folder) and jobs.listed()[0].goes_on
 
 
