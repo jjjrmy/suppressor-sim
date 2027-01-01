@@ -15,7 +15,7 @@ from ssim.tui.home import Home
 WHY = "NaN in the solution at 6.97123 ms, step 41234, x -12.3456 y 10.1875 z 123.456 mm, level 5 (0.25 mm cells), in rho mx my mz E Y k eps air"
 CELLS = ["NaN cell: step 41234 t 0.00697123 bullet 1.2 level 5 at 1 2 3 mm", "   itself mask 1 V0 1 V1 1 | 1 nan", *["   beside mask 1 V0 1 V1 1 | 1 2"] * 6]
 STEP = "step 41200 t 6.9 ms dt 1e-7 wall 2 s, 3e7 cell-steps/s, fixes 0"
-PRIVATE = ["reading /Users/jane doe/My Cans/Moon Whisper.stl", "reading /home/jane/runs/x", r"reading C:\Users\Jane Doe\cans\x.stl", "reading D:/cans/x.stl", r"reading \\server\jane\x", "reading ~/cans/x",
+PRIVATE = ["reading /Users/jane doe/My Cans/Moon Whisper.stl", "reading /home/jane/runs/x", r"reading C:\Users\Jane Doe\cans\x.stl", "reading D:/cans/x.stl", r"reading \\fileshare\jane\x", "reading ~/cans/x",
            "in runs/moon-whisper-147/out/log.txt", "-I/Users/jane/include", "MOON_WHISPER and moon-whisper-147-bare", "id-123456 by jane"]
 
 
@@ -59,7 +59,7 @@ def test_nothing_private_is_in_it(broken):
     folder = broken(*PRIVATE, STEP, *CELLS, r"ssim_solver: cannot open C:\Users\Jane Doe\Moon Whisper.stl")
     told = read(issue.url(folder))
     text = json.dumps(told).lower()
-    assert not [word for word in ("jane", "doe", "moon", "whisper", "123456", "cans", "server", "users", "x.stl", "d:/", "c:", "case.inputs", "checkpoint") if word in text]
+    assert not [word for word in ("jane", "doe", "moon", "whisper", "123456", "cans", "fileshare", "users", "x.stl", "d:/", "c:", "case.inputs", "checkpoint") if word in text]
     assert told["title"] == "Simulation failed: cannot open [path]" and STEP in told["error"] and CELLS[1] in told["error"]
 
 
