@@ -39,6 +39,7 @@ def run(name, most_bytes=None, **args):
     defaults = {"amr.max_level": 0, "amr.blocking_factor": 8, "amr.max_grid_size": 32, "amr.v": 0,
                 "run.out": out, "run.diag_int": 20, "run.slice_dt": 1e9, "geometry.coord_sys": 0,
                 "amrex.v": 0}
+    defaults["run.trial"] = os.environ.get("TRIAL", 1)
     if sys.platform == "darwin":
         # macOS goes through all reserved memory each time the GPU gets work, and AMReX reserves 3/8 of the Mac's.
         defaults["amrex.the_arena_init_size"] = 2**28
@@ -210,6 +211,22 @@ def test_closed_box():
     m, e = (np.ptp(d[k]) / d[k][0] for k in ("mass_kg", "energy_J"))
     check("Closed box with cut cells and 3 levels keeps mass and energy", m < rounding(1e-11) and e < rounding(1e-11) and d["fixes"][-1] == 0,
           "relative drift: mass %.1e, energy %.1e" % (m, e))
+
+
+def test_thin_layer():
+    """Gas at rest, with a thin hot layer on a sphere that two levels cross. Slivers at the boundary share with cells on the other level, and that must
+    not take more from a thin cell than it holds: no density may leave the range it started in."""
+    lowest, fixes = [], 0
+    for thick in (0.0015, 0.003):
+        _, d = run(f"thin_layer_{thick}", amr__n_cell=[32] * 3, amr__max_level=2, geometry__prob_lo=[-0.1] * 3, geometry__prob_hi=[0.1] * 3,
+                   geometry__is_periodic=[0, 0, 0], bc__lo=["wall"] * 3, bc__hi=["wall"] * 3, refine__zones=["a", "b"], refine__a__sphere=[0, 0, 0, 0.07],
+                   refine__a__level=1, refine__b__box=[-0.03, -0.03, -0.05, 0.03, 0.02, 0.05], refine__b__level=2, solid__spheres="s",
+                   solid__s=[0.001, 0.0007, 0.03, 0.025], init__regions="a", init__a__sphere=[0.001, 0.0007, 0.03, 0.025 + thick], init__a__p=101325,
+                   init__a__T=6000, run__stop_time=1, run__max_step=200, run__diag_int=1)
+        lowest.append(d["rho_min"].min() / d["rho_min"][0])
+        fixes += d["fixes"][-1]
+    check("Thin gas beside dense gas at a level boundary keeps its density", fixes == 0 and min(lowest) > 0.999,
+          "lowest density over the lowest at the start: " + ", ".join("%.4f" % r for r in lowest) + "; %d cells repaired" % fixes)
 
 
 def tube_stl(path, needles=None, sides=96):
