@@ -5,7 +5,12 @@ import gzip
 
 import numpy as np
 import trimesh
-from scipy.ndimage import binary_dilation, binary_fill_holes, distance_transform_edt, maximum_filter
+from scipy.ndimage import (
+    binary_dilation,
+    binary_fill_holes,
+    distance_transform_edt,
+    maximum_filter,
+)
 
 from ssim.results.run import Run, read_csv, read_field, read_slice, read_wall
 

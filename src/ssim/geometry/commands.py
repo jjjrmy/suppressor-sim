@@ -9,7 +9,13 @@ from ssim.geometry import mesh as meshes
 from ssim.geometry import plain
 from ssim.geometry.clearance import DEFAULT_YAW_DEG
 from ssim.geometry.library import (
-    DATA_DIR, GENERIC_ADAPTERS, build_mount, form_schema, generic_mount, load_mount, load_threads, read_entries,
+    GENERIC_ADAPTERS,
+    build_mount,
+    form_schema,
+    generic_mount,
+    load_mount,
+    load_threads,
+    read_entries,
 )
 from ssim.geometry.prep import BARREL_BODY_OD_MM, inspect, prepare
 from ssim.geometry.section import AXES, EXITS, read_section

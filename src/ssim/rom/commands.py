@@ -1,6 +1,5 @@
 """`ssim rom ...`"""
 
-import argparse
 import json
 import shutil
 import subprocess

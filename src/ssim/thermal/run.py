@@ -8,7 +8,15 @@ from ssim.geometry.library import load_mount, load_threads, read_entries
 from ssim.geometry.prep import CARTRIDGE_CLASS
 from ssim.results.flow import triangles
 from ssim.results.run import Run, read_csv
-from ssim.thermal.model import COUNTS, Rings, ShotHeat, materials, on_rings, rings, string
+from ssim.thermal.model import (
+    COUNTS,
+    Rings,
+    ShotHeat,
+    materials,
+    on_rings,
+    rings,
+    string,
+)
 from ssim.thermal.strength import Loads, strength
 
 RIFLE = ("223-rem", "300-blk")

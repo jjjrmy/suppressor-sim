@@ -14,7 +14,15 @@ from ssim.ballistics.data import Cartridge, load_cartridge
 from ssim.geometry import mesh as meshes
 from ssim.geometry.chambers import segment
 from ssim.geometry.clearance import Runout, add_worst_case, barrel_joint, mount_joints
-from ssim.geometry.library import DATA_DIR, Mount, Thread, find_thread, generic_mount, load_mount, load_threads
+from ssim.geometry.library import (
+    DATA_DIR,
+    Mount,
+    Thread,
+    find_thread,
+    generic_mount,
+    load_mount,
+    load_threads,
+)
 from ssim.geometry.mesh import GeometryError, Mesh, Profile
 from ssim.geometry.solids import SEAL_OVERLAP, barrel_solid, mount_solid, tube
 

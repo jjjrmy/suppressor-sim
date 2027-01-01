@@ -4,7 +4,6 @@ Mount frame: s = 0 is the face the barrel shoulder rests on, +s points toward th
 """
 
 import copy
-import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path

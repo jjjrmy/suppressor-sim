@@ -8,7 +8,15 @@ import yaml
 
 from ssim.ballistics.bullet import Bullet
 from ssim.ballistics.model import HeatLoss, Powder, Resistance, Shot
-from ssim.ballistics.units import FOOT, GRAIN, INCH, MPA, PSI, WATER_DENSITY, circle_area
+from ssim.ballistics.units import (
+    FOOT,
+    GRAIN,
+    INCH,
+    MPA,
+    PSI,
+    WATER_DENSITY,
+    circle_area,
+)
 
 TWIST_DIRECTIONS = ("right", "left")
 PROVENANCE_KINDS = ("published", "estimated", "fitted")
