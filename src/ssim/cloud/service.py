@@ -128,20 +128,22 @@ class Copies:
         return copy
 
 
-def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=None):
+def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=None, score=None):
     """The ASGI app, on a volume mounted at remote.VOLUME.
 
-    `about` tells an app which version this is. `estimate(setup, stl, adapter)` works out what a run would take. library.py keeps the history.
+    `about` tells an app which version this is. `estimate(setup, stl, adapter)` works out what a run would take, and `score(run_ids)`
+    gives older runs theirs in the background. library.py keeps the history.
     """
-    from starlette.middleware import Middleware
-    from starlette.middleware.cors import CORSMiddleware
     from starlette.applications import Starlette
     from starlette.concurrency import run_in_threadpool
+    from starlette.middleware import Middleware
+    from starlette.middleware.cors import CORSMiddleware
     from starlette.responses import FileResponse, JSONResponse, Response
     from starlette.routing import Route
 
     # One container serves everything, so this keeps two calls from changing the same record.
     lock, copies = threading.Lock(), Copies()
+    scoring: set[str] = set()
 
     def answer(body, status: int = 200) -> JSONResponse:
         return JSONResponse(body, status, {"Cache-Control": "no-store"})
@@ -246,6 +248,9 @@ def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=No
     def listed(_):
         found = library.history(ended, about["solver"])
         volume.commit()
+        if score and (new := [run_id for run_id in library.unscored() if run_id not in scoring]):
+            scoring.update(new)
+            score(new)
         return answer(found)
 
     def sent(data, needs_hours=True):
@@ -310,6 +315,12 @@ def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=No
         site.resume(run_id, hours, launch)
         library.put(run, state="queued", reason=None)
 
+    def results(run_id):
+        path = library.file(run_id)
+        copy = copies.of(path)
+        library.add_score(run_id, copy)
+        return FileResponse(copy, media_type="application/x-ssim", headers={"Cache-Control": "no-store"})
+
     def served(which, kind):
         return guarded(lambda run_id: FileResponse(copies.of(which(run_id)), media_type=kind, headers={"Cache-Control": "no-store"}))
 
@@ -330,7 +341,7 @@ def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=No
         Route("/library/estimate", received(2 * MAX_STL + 65536, priced, changes=False), methods=["POST"]),
         Route("/library/files", received(library.MAX_FILE, lambda data, _: {"id": library.keep(data)}), methods=["PUT"]),
         Route("/library/readings/{run_id:int}", guarded(saved(library.unread)), methods=["DELETE"]),
-        Route(f"{kept}/file", served(library.file, "application/x-ssim")), Route(f"{kept}/can", served(lambda i: library.watched(i, library.CAN), "model/stl")),
+        Route(f"{kept}/file", guarded(results)), Route(f"{kept}/can", served(lambda i: library.watched(i, library.CAN), "model/stl")),
         Route(f"{kept}/mount", served(lambda i: library.watched(i, library.MOUNT), "model/stl")),
         Route(f"{kept}/setup", served(lambda i: library.watched(i, library.SETUP), "application/json")),
         Route(f"{kept}/live", guarded(frame)), Route(f"{kept}/live/{{n:int}}", guarded(frame)),

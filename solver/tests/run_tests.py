@@ -38,6 +38,9 @@ def run(name, most_bytes=None, **args):
     defaults = {"amr.max_level": 0, "amr.blocking_factor": 8, "amr.max_grid_size": 32, "amr.v": 0,
                 "run.out": out, "run.diag_int": 20, "run.slice_dt": 1e9, "geometry.coord_sys": 0,
                 "amrex.v": 0}
+    if sys.platform == "darwin":
+        # macOS goes through all reserved memory each time the GPU gets work, and AMReX reserves 3/8 of the Mac's.
+        defaults["amrex.the_arena_init_size"] = 2**28
     for k, v in (defaults | {k.replace("__", "."): v for k, v in args.items()}).items():
         cmd.append(f"{k}=" + (" ".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v)))
     # Python ignores the signal for a file that got too large, and so has the solver to: then the write fails instead.
@@ -368,7 +371,7 @@ def test_gas_and_walls():
         file = whole / f"gas_{n:05d}.bin"
         t, base, (x0, y0, z0), dx, gas = read_field(file, GAS)
         head, scale = file.read_bytes()[:44], np.frombuffer(file.read_bytes(), "<f4", 4, 44)
-        when, _, h, _, area, flux = read_wall(whole / f"wall_{n:05d}.bin")
+        when, _, h, cells, area, flux = read_wall(whole / f"wall_{n:05d}.bin")
         lined_up &= head == (whole / f"field_{n:05d}.bin").read_bytes()[:44] and when == t and t in slices
         row = round(-y0 / dx)
         for b in slices.get(t, []):
@@ -384,7 +387,8 @@ def test_gas_and_walls():
                 off = max(off, float(np.abs(saved - b[name][here])[open_].max(initial=0) / step))
             compared += int(open_.sum())
         again = read_wall(parts / f"wall_{n:05d}.bin")
-        lined_up &= np.array_equal(again[4], area) and np.allclose(again[5], flux, rtol=1e-5, atol=1)
+        # Areas are added up in any order too, which shows in the last digit in single precision.
+        lined_up &= np.array_equal(again[3], cells) and np.allclose(again[4], area, rtol=1e-6, atol=0) and np.allclose(again[5], flux, rtol=1e-5, atol=1)
         if n:
             at = int(np.argmin(np.abs(live["t_s"] - t)))
             sums.append(float((area.astype(float) * flux).sum()) / live["can_heat_W"][at] - 1)

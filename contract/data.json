@@ -6814,5 +6814,52 @@
   ],
   "default": 1,
   "hours_max": 16.0
+ },
+ "score": {
+  "version": 1,
+  "shares": {
+   "quiet": 0.4,
+   "bolt_push": 0.3,
+   "size": 0.15,
+   "exit_gas": 0.15
+  },
+  "air_K": 293.15,
+  "default_material": "pa6cf",
+  "scales": {
+   "quiet_dB": {
+    "default": [
+     0,
+     30
+    ],
+    ".22 LR": [
+     0,
+     10
+    ],
+    "5.56": [
+     0,
+     35
+    ],
+    ".300 BLK": [
+     0,
+     35
+    ]
+   },
+   "bolt_push": [
+    2.0,
+    1.0
+   ],
+   "length_mm": [
+    250,
+    100
+   ],
+   "mass_g": [
+    600,
+    75
+   ],
+   "cooled": [
+    0.0,
+    0.6
+   ]
+  }
  }
 }

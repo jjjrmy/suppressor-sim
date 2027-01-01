@@ -7,7 +7,7 @@ What another program needs to set up runs, start them and read their results. Ho
 | File | What it is |
 |---|---|
 | `version.json` | `contract` goes up when something here changes meaning or goes away. New optional fields don't raise it. `format` is the `.gcsim` format. `solver_version` goes up when the same setup can give different figures |
-| `data.json` | Threads, adapters, calibers with their loads and bullet outlines, materials, GPU prices, time limits, and the sizes of port cells (`port_cells`) |
+| `data.json` | Threads, adapters, calibers with their loads and bullet outlines, materials, GPU prices, time limits, the sizes of port cells (`port_cells`), and the scales and shares of the [score](../docs/gcsim-format.md#score) (`score`) |
 | `example.py` | Starts a run, follows it and downloads the results |
 | `chambers/` | Two made-up cans and the chambers `ssim.geometry.chambers` finds in them. A copy of the method has to agree: volumes within 1%, ends within 0.1 mm, bores within 0.02 mm, openings within 5% |
 

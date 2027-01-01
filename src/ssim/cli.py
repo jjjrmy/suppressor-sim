@@ -9,6 +9,7 @@ from ssim.cloud import commands as cloud
 from ssim.geometry import commands as geometry
 from ssim.results import commands as results
 from ssim.rom import commands as rom
+from ssim.tui import commands as tui
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     rom.register(subparsers)
     acoustics.register(subparsers)
     contract.register(subparsers)
+    tui.register(subparsers)
     return parser
 
 

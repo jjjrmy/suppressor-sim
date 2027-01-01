@@ -34,6 +34,13 @@ dev = [
     "pytest>=9.2.0",
     "starlette>=1.11.2",
 ]
+# Only `ssim tui` needs this. A group stays out of anything that installs the package.
+tui = [
+    "textual>=8.2.8",
+]
+
+[tool.uv]
+default-groups = ["dev", "tui"]
 
 [tool.pytest.ini_options]
 # tests/thermal imports a helper from tests/acoustics, which needs the repo root on the path.

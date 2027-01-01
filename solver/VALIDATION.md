@@ -125,7 +125,7 @@ Up to solver version 2, a strong shock lying along the grid broke up into finger
 
 ## Single precision and Metal
 
-The Metal build for Apple GPUs computes in single precision, because Metal has no double. `-DAMReX_PRECISION=SINGLE` gives a CPU build the same arithmetic. Both were run on an Apple M4 Pro (macOS 27.3, AdaptiveCpp 26.10.0) with `SSIM_SINGLE=1`, which bounds the seven checks that expect double-precision rounding at 1e-4 instead. The worst of them measured 4e-5. **All 30 test cases of that version pass in both.** `gas_and_walls` and `needles` came later and haven't been run on Metal.
+The Metal build for Apple GPUs computes in single precision, because Metal has no double. `-DAMReX_PRECISION=SINGLE` gives a CPU build the same arithmetic. Both were run on an Apple M4 Pro (macOS 27.3, AdaptiveCpp 26.10.0) with `SSIM_SINGLE=1`, which bounds the seven checks that expect double-precision rounding at 1e-4 instead. The worst of them measured 4e-5. **All 30 test cases of that version pass in both.** `gas_and_walls` and `needles` came later. All 32 pass on Metal on an Apple M2 Max (macOS 27.2, the same AdaptiveCpp), where `gas_and_walls` allows the wall areas a difference of 1e-6 after a restart, because a GPU adds them up in a different order each run.
 
 With these changes the double-precision build is unchanged: `fingerprint.py` gives the same three hashes as before, and the CUDA build passes all 30 test cases on an NVIDIA H100.
 
@@ -194,7 +194,10 @@ What to know before trusting a single-precision run:
 | Apple M4 Pro, 12 threads, bullet in the barrel, 1.9M / 18M cells | 1.1e7 / 1.5e7 |
 | Apple M4 Pro through Metal, same cases with `amr.max_grid_size=128 amr.grid_eff=0.7`, 2.2M / 23M cells | 1.4e7 / 3.0e7 |
 | Apple M4 Pro through Metal, 1.9M cells in the usual 32-cell boxes | 2.6e6 |
+| Apple M2 Max through Metal, bullet in the barrel and first chamber, 10M cells in 128-cell boxes, other apps using the GPU too | 1.5e7 |
 
-The M4 Pro rows were measured before the solver followed outside air, which added a ninth value per cell. They are the first 300 steps (60 on the larger grid) of a 9mm bullet case on the made-up can from `ssim geometry plain`, with friction, heat and recording on. **Metal needs the larger boxes, and small cases are faster on the CPU:** the 30 test cases took 85 minutes on Metal against 22 on the CPU in single precision, run side by side, and the gap test alone 36 minutes against 3. The host measuring the bullet's cells on one thread every step is the likely cause there; it was not timed.
+The M4 Pro rows were measured before the solver followed outside air, which added a ninth value per cell. They are the first 300 steps (60 on the larger grid) of a 9mm bullet case on the made-up can from `ssim geometry plain`, with friction, heat and recording on. **Metal needs the larger boxes, and small cases are faster on the CPU:** the 30 test cases took 85 minutes on Metal against 22 on the CPU in single precision, run side by side, and the gap test alone 36 minutes against 3. The host measuring the bullet's cells on one thread every step is the likely cause there; it was not timed. On the M2 Max the 32 cases took 103 minutes on Metal.
+
+The M4 Pro's Metal figures were measured with AMReX's usual memory reserve, which slows Metal down ([README.md](README.md)). The M2 Max's were measured with a small one.
 
 Not tested: several GPUs at once, and other GPUs beyond a short speed check.

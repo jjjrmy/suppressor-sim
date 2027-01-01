@@ -15,7 +15,7 @@ Give it a can as an STL or STEP file and a cartridge load. It works out the gas 
 
 Each can is compared with a bare muzzle, using the same load and barrel.
 
-**Anyone can run it:** in your own cloud account, from the command line or on your own GPU. See [Run it yourself](#run-it-yourself). This repo has no graphical interface, so use an app that supports it or [build your own](#build-your-own-ui).
+**Anyone can run it:** in your own cloud account, from the command line or on your own GPU. See [Run it yourself](#run-it-yourself). `uv run ssim tui` runs a can on your own GPU or on Modal and shows the results in 3D in the terminal. For a graphical interface, use an app that supports the solver or [build your own](#build-your-own-ui).
 
 **On this page:** [One shot](#one-shot) · [Run it yourself](#run-it-yourself) · [Build your own UI](#build-your-own-ui) · [How it works](#how-it-works) · [The hard parts](#the-hard-parts) · [Why AMReX](#why-amrex) · [What to trust](#what-to-trust) · [Layout](#layout)
 
@@ -138,8 +138,8 @@ An Apple silicon Mac can run the solver on its own GPU through Metal. It is free
 
 **Know this first:**
 
-- **It is experimental.** 30 of the 32 solver tests passed on an M4 Pro. The newest two, for the gas in 3D and for needle-thin triangles, haven't been run there, and nobody has run a whole can to the end on Metal yet. The longest try covered the first millisecond and matched the CPU closely. [solver/VALIDATION.md](solver/VALIDATION.md#single-precision-and-metal) has the figures.
-- **A full run takes many hours.** An M4 Pro did about 3e7 cell-steps per second, and an H100 does 1.5e8 to 3e8. So expect 5 to 10 times the H100's time, for the can and again for the bare muzzle.
+- **It is experimental.** All 32 solver tests passed on an M2 Max, and 30 of them on an M4 Pro. Nobody has run a whole can to the end on Metal yet. The longest try covered the first millisecond and matched the CPU closely. [solver/VALIDATION.md](solver/VALIDATION.md#single-precision-and-metal) has the figures.
+- **A full run takes many hours.** An M4 Pro did about 3e7 cell-steps per second and an M2 Max 1.5e7, and an H100 does 1.5e8 to 3e8. So expect 5 to 20 times the H100's time, for the can and again for the bare muzzle.
 - **It computes in single precision,** because Metal has no double. Compare a can only with a bare muzzle run on the same build.
 
 **1. Install the tools.** You need Xcode's command line tools (`xcode-select --install`) and [Homebrew](https://brew.sh). Then, in your clone of this repo:
@@ -190,6 +190,23 @@ The last command writes one `.gcsim` file, the same kind an app gets from Modal.
 
 If you finish a whole can, please [tell us](https://github.com/jjjrmy/suppressor-sim/issues) which Mac you used and how long it took.
 
+### B, C or D in one window: `ssim tui`
+
+```sh
+uv run ssim tui
+```
+
+It does the steps of B, C and D for you, in the terminal:
+
+- **Finds your hardware:** an NVIDIA GPU, Apple silicon or only the CPU. It lists the tools that are missing with the command for each, and installs none of them itself. The Compute panel on the home screen (`c`) shows every place a run can happen, and builds the solver or signs you in to Modal from there.
+- **Asks one thing at a time:** `n` starts a new run. It asks where to run it, which can, the shot and the details, then checks that the bullet clears the can. There is a made-up can to try it out. The settings are those of the guides above, and esc goes back without losing your answers.
+- **Runs your can:** it runs the can and the bare muzzle, and writes the `.gcsim` file. A finished bare run with the same settings is used again.
+- **Stops and goes on:** `s` stops a run and `r` goes on from its last checkpoint. Closing the window also stops a solver on this computer, and up to 10 minutes of work is lost.
+- **Runs on Modal:** sign in once, in the Compute panel on the home screen. **This costs real money.** You see an estimate of the cost, set a time limit, and nothing starts before you say yes to the price. The can and the bare muzzle run at the same time, each on its own GPU. Closing the window doesn't stop them. They go on at Modal and cost money until they end, so open `ssim tui` again and press Enter on the run to follow, stop or download it. Modal [bills for a machine that fails to start](docs/modal.md#if-a-run-doesnt-start) until somebody stops it, so do look in again.
+- **Plays the results in 3D:** the can cut open, with the gas coloured by pressure, temperature, speed and more. Turn it with the arrow keys or the mouse. Charts under it compare the can with the bare muzzle, and `?` lists every key and the credits.
+
+To only look at results, give it a file or a run's folder: `uv run ssim tui my-can.gcsim`, or press `o` on the home screen. The picture is sharp in terminals that draw images, such as Kitty, Ghostty, WezTerm and iTerm2, and made of coloured blocks in others. `--graphics` picks another way to draw it, and so does the `g` key.
+
 ### Without a GPU: the instant estimate
 
 Free, and needs no cloud account. It is a rough chamber model, not a 3D run. It also needs Node.js 22 or newer.
@@ -236,7 +253,7 @@ A website, a desktop or phone app, or a script can use a simulator installed the
 | `GET /library` | `runs`, newest first, and `readings` |
 | `POST /library/runs` | Starts a run and answers `{"id"}`. **This spends the user's money** |
 | `POST /library/estimate` | What a run would take with each size of [port cells](#port-cells). Starts nothing |
-| `GET /library/<id>/file` | The `.gcsim` of a saved run. Takes range requests |
+| `GET /library/<id>/file` | The `.gcsim` of a saved run. Takes range requests. A run from before files held a [score](docs/gcsim-format.md#score) gets one added to the copy that is sent |
 | `GET /library/<id>/can`, `/mount`, `/setup` | The can's STL, an uploaded adapter's STL and your `app` object, while the run goes |
 | `GET /library/<id>/live`, `/live/<n>` | The [flow so far](docs/live-frames.md) while the run goes: the list of frames, and one frame |
 | `POST /library/<id>/cancel` | Stops a run |
@@ -480,7 +497,7 @@ Every check and known limit is in [solver/VALIDATION.md](solver/VALIDATION.md).
 | Path | Contents |
 |---|---|
 | `solver/` | The 3D solver in C++, its tests and [how it was checked](solver/VALIDATION.md) |
-| `src/ssim/` | The `ssim` command and everything in Python: `geometry`, `ballistics`, `acoustics`, `thermal`, `results` and `cloud` |
+| `src/ssim/` | The `ssim` command and everything in Python: `geometry`, `ballistics`, `acoustics`, `thermal`, `results`, `cloud` and the terminal interface in `tui` |
 | `runner/` | The download that sets the solver up in someone's own Modal account ([how it is released](runner/RELEASING.md)) |
 | `contract/` | What an app needs to work with the solver, and [an example](contract/example.py) |
 | `rom/` | Source of the instant estimate |
@@ -509,6 +526,12 @@ Nobody is working on these. Open an issue before you start, so we can agree on t
 - **IBHVG2**, from the US Army's research laboratories: the barrel model follows its published method.
 - **NASA's [Turbulence Modeling Resource](https://tmbwg.github.io/turbmodels/)**: the jet measurements the solver is tested against.
 - **SAAMI, Shooters World, PIBS, Gordon's Reloading Tool, JBM Ballistics and Ballistics by the Inch**: cartridge, powder and velocity data.
+
+### Contributors
+
+- **[@jjjrmy](https://github.com/jjjrmy)** made suppressor-sim.
+- **[@jackedtechbro](https://github.com/jackedtechbro)** added the Apple GPU build and the automatic tests.
+- **[@mtullos86-coder](https://github.com/mtullos86-coder)** added the .22 LR load.
 
 Code and data are credited in full in [THIRD_PARTY.md](THIRD_PARTY.md), and the papers are in [docs/references.md](docs/references.md). None of these projects endorses this one.
 

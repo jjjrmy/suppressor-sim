@@ -18,7 +18,11 @@ if [ -f stop ] && [ -z "$again" ]; then
   mkdir -p out/checkpoint; echo 1 > out/checkpoint/header
   echo "STOPPED EARLY at 0.001 s"; echo "done: 1 steps, 1 s"; exit 0
 fi
-[ -f broken ] && echo "Abort: NaN" && exit 1
+if [ -f broken ]; then
+  echo "Abort: NaN"
+  for i in $(seq 40); do echo "warning: linking module flags 'SDK Version': IDs have conflicting values"; done
+  exit 1
+fi
 cp -R "{made}/$(basename "$PWD")/out/." out.new; rm out.new/log.txt; cp -R out.new/. out; rm -r out.new out/checkpoint 2>/dev/null
 echo "step 9 t 6 ms dt 1 wall 2 s, 3e7 cell-steps/s, fixes 0"
 echo "done: 9 steps, 2 s"
@@ -85,3 +89,10 @@ def test_the_build_folder_says_what_it_was_built_for(tmp_path):
         (tmp_path / "CMakeCache.txt").write_text(f"AMReX_GPU_BACKEND:STRING={built}\n")
         assert local.on_gpu(solver) == gpu
     assert local.on_gpu(Path("nowhere/ssim_solver"))
+
+
+@pytest.mark.parametrize("system, built, asked", [("Darwin", "SYCL", True), ("Darwin", "NONE", False), ("Linux", "CUDA", False)])
+def test_only_a_mac_gpu_starts_with_little_memory(tmp_path, monkeypatch, system, built, asked):
+    monkeypatch.setattr(local.platform, "system", lambda: system)
+    (tmp_path / "CMakeCache.txt").write_text(f"AMReX_GPU_BACKEND:STRING={built}\n")
+    assert bool(local.memory(tmp_path / "ssim_solver")) == asked

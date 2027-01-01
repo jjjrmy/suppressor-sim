@@ -1,15 +1,20 @@
 """`ssim run --local`: a run on this computer, in the same kind of folder as one from Modal."""
 
-import os
 import platform
 import re
 import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ssim import SOLVER_VERSION
 from ssim.cloud import case, remote
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 TELL_S = 60
 
@@ -39,32 +44,95 @@ def device(gpu: bool) -> str:
     return f"{platform.machine()} CPU"
 
 
-def solve(folder: Path, solver: Path, hours: float | None, settings: list[str]) -> int:
-    """Run a prepared folder to its end, going on from its checkpoint when it has one."""
+def memory(solver: Path) -> list[str]:
+    """Settings for the memory a solver takes at its start. It takes more when it needs it."""
+    # macOS goes through all reserved memory each time the GPU gets work, and AMReX reserves 3/8 of the Mac's.
+    return ["amrex.the_arena_init_size=268435456"] if platform.system() == "Darwin" and on_gpu(solver) else []
+
+
+class Stop:
+    """Lets another thread end a run. Like Ctrl-C, it leaves the last checkpoint."""
+
+    def __init__(self) -> None:
+        self.asked, self._process, self._lock = False, None, threading.Lock()
+
+    def __call__(self) -> None:
+        with self._lock:
+            self.asked = True
+            if self._process:
+                self._process.kill()
+
+    def watch(self, process: subprocess.Popen) -> None:
+        with self._lock:
+            self._process = process
+            if self.asked:
+                process.kill()
+
+
+def _claim(log) -> bool:
+    """Lock a run's log, or say that somebody else has. The solver holds the lock too, so it outlives a crash of this program for as long as the solver does."""
+    if fcntl is None:
+        return True
+    try:
+        fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def busy(folder: Path) -> bool:
+    """Whether a solver is at work in this folder, whoever started it"""
+    try:
+        with open(folder / "out/log.txt") as log:
+            return not _claim(log)
+    except FileNotFoundError:
+        return False
+
+
+def stop_ms(folder: Path) -> float:
+    """Where a run ends, on the solver's clock"""
+    return float(case.read_inputs(folder / "case.inputs").get("run.stop_time", 0)) * 1e3
+
+
+def can_go_on(folder: Path) -> bool:
+    return any((folder / f"out/{name}/header").exists() for name in ("checkpoint", "checkpoint.old"))
+
+
+def go(folder: Path, solver: Path, hours: float | None, settings: list[str], tell=lambda now, line: None, stop: Stop | None = None) -> tuple[dict, str, int | None]:
+    """Run the solver in a prepared folder, going on from its checkpoint when it has one, and keep its log and record.
+
+    `tell` gets each line and the newest time, speed and precision read from them. Gives the record, the end of the log and the exit code, None when stopped.
+    """
     run, out = case.load(folder), folder / "out"
-    name, stop = run["name"], float(case.read_inputs(folder / "case.inputs").get("run.stop_time", 0)) * 1e3
     out.mkdir(exist_ok=True)
-    resume = (out / "checkpoint/header").exists()
-    command = [str(solver), "case.inputs", "run.out=out", f"run.wall_limit_s={hours * 3600 if hours else -1}", *settings]
-    if resume:
-        command.append("run.restart=1")
-    print(f"{name}: {'going on' if resume else 'started'} on {run['gpu']}. Ctrl-C stops it, and --resume goes on from its last checkpoint", flush=True)
-    began, told, tail, now = time.time(), time.time(), [], {}
-    with open(out / "log.txt", "a" if resume else "w") as log:
-        process = subprocess.Popen(command, cwd=folder, text=True, bufsize=1, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    began, tail, now = time.time(), [], {}
+    with open(out / "log.txt", "a") as log:
+        if not _claim(log):
+            raise ValueError(f"{run['name']} is already running")
+        # A solver killed while it changed checkpoints leaves the whole one under another name.
+        remote.recover(out)
+        resume = can_go_on(folder)
+        if not resume:
+            log.truncate(0)
+        command = [str(solver), "case.inputs", "run.out=out", f"run.wall_limit_s={hours * 3600 if hours else -1}", *memory(solver), *settings, *(["run.restart=1"] if resume else [])]
+        process = subprocess.Popen(command, cwd=folder, text=True, bufsize=1, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   **({"pass_fds": (log.fileno(),)} if fcntl else {}))
+        if stop:
+            stop.watch(process)
         # Lets the screen sleep, but not the Mac.
         awake = subprocess.Popen(["caffeinate", "-i", "-w", str(process.pid)]) if platform.system() == "Darwin" else None
         try:
             for line in process.stdout:
                 log.write(line)
                 log.flush()
+                # AdaptiveCpp says this for each piece of GPU code it compiles, and hundreds of them would hide why a run failed.
+                if "warning: linking module flags" in line:
+                    continue
                 tail = [*tail[-29:], line]
                 for key, pattern, group in (("t", remote.AT, 1), ("speed", remote.SPEED, 2), ("precision", remote.PRECISION, 1)):
                     if m := pattern.search(line):
                         now[key] = m[group]
-                if "t" in now and time.time() - told > TELL_S:
-                    told = time.time()
-                    print(f"{name}: {float(now['t']):.2f} of {stop:g} ms after {(told - began) / 3600:.1f} h", flush=True)
+                tell(now, line)
             code = process.wait()
         except KeyboardInterrupt:
             code = None
@@ -74,11 +142,32 @@ def solve(folder: Path, solver: Path, hours: float | None, settings: list[str]) 
             if awake:
                 awake.kill()
                 awake.wait()
+    # Stopped just as it finished is finished.
+    if stop and stop.asked and code:
+        code = None
     text = "".join(tail)
     status = "stopped" if code is None or (code == 0 and "STOPPED EARLY" in text) else "failed" if code else "done"
     run |= {"status": status, "wall_s": round(run["wall_s"] + time.time() - began, 1), "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             **({"precision": now["precision"]} if "precision" in now else {}), **({"cell_steps_per_s": float(now["speed"])} if "speed" in now else {})}
     case.save(folder, run)
+    return run, text, code
+
+
+def solve(folder: Path, solver: Path, hours: float | None, settings: list[str]) -> int:
+    """Run a prepared folder to its end and say on the screen how it goes."""
+    run, out, end = case.load(folder), folder / "out", stop_ms(folder)
+    name, began = run["name"], time.time()
+    told = began
+    print(f"{name}: {'going on' if can_go_on(folder) else 'started'} on {run['gpu']}. Ctrl-C stops it, and --resume goes on from its last checkpoint", flush=True)
+
+    def tell(now: dict, line: str) -> None:
+        nonlocal told
+        if "t" in now and time.time() - told > TELL_S:
+            told = time.time()
+            print(f"{name}: {float(now['t']):.2f} of {end:g} ms after {(told - began) / 3600:.1f} h", flush=True)
+
+    run, text, code = go(folder, solver, hours, settings, tell)
+    status = run["status"]
     print(f"{name}: {status} after {run['wall_s'] / 3600:.1f} h in all")
     if status == "done":
         print("Working out sound and heat")
@@ -87,7 +176,7 @@ def solve(folder: Path, solver: Path, hours: float | None, settings: list[str]) 
         return 0
     if status == "failed":
         print(f"The solver said: {remote.reason(text)}\nIts log: {out / 'log.txt'}")
-    if (out / "checkpoint/header").exists():
+    if can_go_on(folder):
         print(f"Go on with it: ssim run --local {solver} --resume {name}")
     return 130 if code is None else 1
 

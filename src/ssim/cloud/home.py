@@ -9,7 +9,7 @@ from pathlib import Path
 
 import modal
 
-from ssim.cloud import remote, site
+from ssim.cloud import library, remote, site
 from ssim.cloud.machines import MEMORY_GIB
 from ssim.cloud.service import SOLVER_APP, api, ended, launch, stop
 
@@ -81,6 +81,15 @@ def estimate(setup: dict, stl: bytes, adapter: bytes) -> dict:
         return {"error": str(error)}
 
 
+@app.function(image=_full, max_containers=1, cpu=1, memory=4096, timeout=1200, scaledown_window=2, **_common)
+def score(run_ids: list[str]) -> None:
+    """For runs from before results files held a score. No simulation."""
+    remote._volume().reload()
+    for run_id in run_ids:
+        library.work_out_score(run_id)
+        remote._commit()
+
+
 def _estimated(setup: dict, stl: bytes, adapter: bytes) -> dict:
     """Modal answers a web request itself after 150 s, in a way a browser can't read, so this gives up first."""
     call = estimate.spawn(setup, stl, adapter)
@@ -95,4 +104,4 @@ def _estimated(setup: dict, stl: bytes, adapter: bytes) -> dict:
 @modal.concurrent(max_inputs=20)
 @modal.asgi_app()
 def web():
-    return api(remote._volume(), os.environ.get(KEY, ""), prepare.spawn, launch, ended, stop, about(), _estimated)
+    return api(remote._volume(), os.environ.get(KEY, ""), prepare.spawn, launch, ended, stop, about(), _estimated, score.spawn)

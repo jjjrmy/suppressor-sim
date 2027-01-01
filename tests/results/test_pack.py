@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from ssim.results import ADAPTER, commands, flow
+from ssim.results import ADAPTER, commands, flow, score
 from ssim.results.flow import flow_reader, section, solid_grid, triangles
 from ssim.results.pack import EXIT_PROBES, bolt_impulse, pack
 from ssim.results.run import Run, read_field, read_slice
@@ -291,6 +291,8 @@ def test_mid_plane_fields(packed):
             assert plane["z0"] == pytest.approx(-48, abs=1.5)
         far = json.loads(z.read(m["results"]["flow"][run]))["planeWide"]
         assert far["times"] == plane["times"] and far["h"] == 2 and far["x0"] == -119 and far["nx"] == 120
+        # Both start at the same place along the bore.
+        assert far["z0"] - far["h"] / 2 == pytest.approx(plane["z0"] - plane["h"] / 2, abs=0.01)
         assert all(far["fields"][k]["hi"] == f["hi"] and unpacked(far["fields"][k]["d"], np.uint8).size == len(far["times"]) * 120 * far["nz"] for k, f in plane["fields"].items())
 
         def values(name):
@@ -504,6 +506,22 @@ def test_traces_and_figures(packed):
     assert can["exit"] == bare["exit"] == "599 K"
     assert "front_dB" not in bare and "peak" not in bare
     assert (can["gpu"], can["wall_s"], can["cost_usd"], bare["cost_usd"]) == ("A100", 100, 1.5, 1.5)
+
+
+def test_score():
+    can = {"spl_ear_dBA": 129.0, "push": "1.25×", "len": 175, "exit": "747 K", "heat": {"strings": {"ti64": {"mass_kg": 4430 * 1e-4}}}}
+    bare, setup = {"spl_ear_dBA": 144.0, "exit": "1000 K"}, {"cal": "9mm"}
+    density = score.materials()["pa6cf"].density
+    found = score.score({"can": can, "bare": bare}, setup)
+    weight = score.materials()["ti64"].density
+    assert found["measures"]["quiet"] == {"score": 50, "dB": 15.0} and found["measures"]["bolt_push"] == {"score": 75, "ratio": 1.25}
+    assert found["measures"]["size"]["mass_g"] == round(443 / weight * density) and found["measures"]["size"]["material"] == "pa6cf"
+    assert found["measures"]["exit_gas"] == {"score": 60, "K": 747.0, "bare_K": 1000.0}
+    assert found["overall"] == round(sum(score.SHARES[k] * one["score"] for k, one in found["measures"].items()))
+    assert score.score({"can": can, "bare": bare}, {"cal": ".22 LR", "material": "ti64"})["measures"]["size"]["mass_g"] == 443
+    del can["spl_ear_dBA"]
+    found = score.score({"can": can, "bare": bare}, setup)
+    assert found["overall"] is None and found["measures"]["quiet"] is None and found["measures"]["size"]
 
 
 def test_bolt_impulse(tmp_path):

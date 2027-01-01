@@ -17,6 +17,7 @@ from ssim.results.flow import flow_data, triangles, volume_used
 from ssim.results.live import after_run, air_drawn_in_g, bullet_speed, gas_exit_ms, gas_slowed, gas_temperatures, live_data
 from ssim.results.plane import plane_data
 from ssim.results.run import Run, check_pair, read_slice
+from ssim.results.score import score, volume_m3
 from ssim.thermal.model import materials
 
 MIME, FORMAT = "application/x-ssim", "ssim/1"
@@ -291,6 +292,7 @@ def pack(can: Run, bare: Run, name: str | None = None) -> tuple[bytes, dict]:
     if traces:
         files["results/sound.json"] = dump(traces)
         extra["sound"] = "results/sound.json"
+    extra["score"] = score({"can": a, "bare": b}, setup, volume_m3(np.asarray(triangles(can.can_stl), float).reshape(-1, 3, 3)))
     named = isinstance(mount, dict) and mount.get("barrel_thread") == setup["thread"]
     solver = {"mode": can.mode, "notes": notes,
               "mounts": [m["name"] for m in mount.get("stack", [])] if isinstance(mount, dict) else [],

@@ -32,7 +32,7 @@ cmake -S solver -B solver/build-cuda -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHI
 cmake --build solver/build-cuda -j 8
 ```
 
-For an Apple silicon GPU through Metal ([step-by-step guide](../README.md#d-your-own-mac-experimental); experimental; tried on an M4 Pro with macOS 27.3 and AdaptiveCpp 26.10.0):
+For an Apple silicon GPU through Metal ([step-by-step guide](../README.md#d-your-own-mac-experimental); experimental; tried on an M4 Pro with macOS 27.3 and an M2 Max with macOS 27.2, both with AdaptiveCpp 26.10.0):
 
 ```sh
 brew install cmake adaptivecpp
@@ -45,6 +45,8 @@ cmake --build solver/build-metal -j 8
 **Metal has no double precision, so this build computes in single precision.** Mass is kept to between 1e-7 and 1e-5 instead of 1e-12, and figures differ from the CPU and CUDA builds in their last digits. Put probes inside cells, not on their faces. [VALIDATION.md](VALIDATION.md) says what was checked. `-DAMReX_PRECISION=SINGLE` gives a CPU build the same arithmetic, which tells a rounding difference from a GPU one.
 
 GPUs want fewer, bigger boxes than CPUs: add `--set amr.max_grid_size=128 --set amr.grid_eff=0.7` to `make_case.py`. On Metal that made a 2M-cell case five times faster.
+
+**On Metal, add `amrex.the_arena_init_size=268435456` to the command.** AMReX reserves 3/8 of the Mac's memory at the start, and macOS goes through all of it each time the GPU gets work. On an M2 Max with 64 GB, the smallest test case did about 80 steps in 20 minutes without this setting and all 207 in 2.3 seconds with it. `ssim run --local`, `ssim tui` and `tests/run_tests.py` add it themselves.
 
 ## Run
 

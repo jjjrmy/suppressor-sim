@@ -66,7 +66,7 @@ sys.meta_path.insert(0, Refuse())
 from gcbench_simulate import __main__ as m
 home = m._home()
 assert str(home.__file__).startswith(sys.argv[1]), home.__file__
-assert sorted(home.app.registered_functions) == ["estimate", "prepare", "solve", "web"]
+assert sorted(home.app.registered_functions) == ["estimate", "prepare", "score", "solve", "web"]
 print(home.about()["solver"])
 """
     r = subprocess.run([sys.executable, "-c", code, str(out / "src")], capture_output=True, text=True, cwd=tmp_path)

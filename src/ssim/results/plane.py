@@ -1,5 +1,7 @@
 """The gas on the cut through the bore, at the solver's finest cells. Lengths in mm, times in ms after the bullet leaves."""
 
+from pathlib import Path
+
 import numpy as np
 
 from ssim.results.flow import BARREL_FROM_MM, USED_CELL_MM, VOLUME_END_MS, can_inside, coded, triangles
@@ -19,8 +21,8 @@ FIELDS = {
 AIR = {"outside_air": ("linear", 1)}
 # Relative density change per mm that draws at 63% of full strength.
 SCHLIEREN_PER_MM = 0.15
-# The plume around the detailed box, in m: cell size, reach to each side, ahead of the exit and behind it.
-FAR_CELL, FAR_SIDE, FAR_AHEAD, FAR_BACK = 0.002, 0.12, 0.2, 0.06
+# The air around the detailed box, in m: cell size, reach to each side and ahead of the exit.
+FAR_CELL, FAR_SIDE, FAR_AHEAD = 0.002, 0.12, 0.2
 CAN_LENGTH = 0.1653
 
 
@@ -67,8 +69,25 @@ def air_inside(run: Run):
     return share
 
 
+def lay(run: Run, path: Path, names, places, out, air=None) -> None:
+    """Put a slice's fields on grids of our own. `places` holds the x and z of each grid in m, and `out` an array [field, x, z] for each. Solid is NaN."""
+    make = {"pressure": lambda b: (b["p"] - run.ambient_Pa) / 1e3, "temperature": lambda b: b["T"], "density": lambda b: b["rho"], "mach": lambda b: mach(run, b),
+            "speed": speed, "gas": lambda b: b["Y"], "schlieren": schlieren, "outside_air": air}
+    for b in sorted(read_slice(path)[1], key=lambda b: b["level"]):
+        found = None
+        for (x, z), into in zip(places, out):
+            k, i = (np.floor((at - b[start]) / b["dx"]).astype(int) for at, start in ((z, "z0"), (x, "x0")))
+            rows, columns = np.flatnonzero((k >= 0) & (k < b["p"].shape[0])), np.flatnonzero((i >= 0) & (i < b["p"].shape[1]))
+            if not len(rows) or not len(columns):
+                continue
+            found = found or {name: make[name](b) for name in names}
+            here, solid = np.ix_(k[rows], i[columns]), b["V"] <= 0
+            for m, name in enumerate(names):
+                into[m][np.ix_(columns, rows)] = np.where(solid, np.nan, found[name])[here].T
+
+
 def plane_data(run: Run) -> tuple[dict, dict] | None:
-    """Every saved mid-plane from the start of the clock to VOLUME_END_MS: over the same box as the 3D fields, and the plume farther out in coarser cells.
+    """Every saved mid-plane from the start of the clock to VOLUME_END_MS: over the same box as the 3D fields, and the air farther out in coarser cells.
 
     With a bullet the first box reaches back to where the bullet starts, which older 3D fields did not.
     """
@@ -88,25 +107,15 @@ def plane_data(run: Run) -> tuple[dict, dict] | None:
     nx, nz = (round(n * wide / h) for n in (box.shape[3], box.shape[1]))
     back = max(0, int((corner[2] + run.shift - BARREL_FROM_MM / 1e3) / h)) if run.mode == "bullet" else 0
     near = corner[0] + h * (np.arange(nx) + 0.5), corner[2] + h * (np.arange(-back, nz) + 0.5)
-    far_h, start = max(h, FAR_CELL), run.exit_z - FAR_BACK
+    # Starts where the detailed box does, or waves beside the can would end in a step.
+    far_h, start = max(h, FAR_CELL), near[1][0] - h / 2
     # A bare muzzle shows as much air as a can would.
     end = max(run.exit_z, run.muzzle + CAN_LENGTH) + FAR_AHEAD
     far = (far_h * (np.arange(-round(FAR_SIDE / far_h), round(FAR_SIDE / far_h)) + 0.5), start + far_h * (np.arange(round((end - start) / far_h)) + 0.5))
     # Half precision is plenty for one byte per cell, and a run has a hundred of these.
     out = [np.full((len(names), len(kept), len(x), len(z)), np.nan, np.float16) for x, z in (near, far)]
     for n, (_, path) in enumerate(kept):
-        for b in sorted(read_slice(path)[1], key=lambda b: b["level"]):
-            found = None
-            for (x, z), into in zip((near, far), out):
-                k, i = (np.floor((at - b[start]) / b["dx"]).astype(int) for at, start in ((z, "z0"), (x, "x0")))
-                rows, columns = np.flatnonzero((k >= 0) & (k < b["p"].shape[0])), np.flatnonzero((i >= 0) & (i < b["p"].shape[1]))
-                if not len(rows) or not len(columns):
-                    continue
-                found = found or {"pressure": (b["p"] - run.ambient_Pa) / 1e3, "temperature": b["T"], "density": b["rho"], "mach": mach(run, b),
-                                  "speed": speed(b), "gas": b["Y"], "schlieren": schlieren(b)} | ({"outside_air": air(b)} if air else {})
-                here, solid = np.ix_(k[rows], i[columns]), b["V"] <= 0
-                for m, name in enumerate(names):
-                    into[m, n][np.ix_(columns, rows)] = np.where(solid, np.nan, found[name])[here].T
+        lay(run, path, names, (near, far), [grid[:, n] for grid in out], air)
     times = [round(t * 1e3, 3) + 0.0 for t, _ in kept]
 
     def packed_up(x, z, values, scales):

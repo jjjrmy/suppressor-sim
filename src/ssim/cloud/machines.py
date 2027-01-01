@@ -3,7 +3,8 @@
 GPUS = {"h100": "H100", "a100": "A100-80GB", "cpu": None}
 CPU_CORES = {"h100": 4, "a100": 4, "cpu": 8}
 MEMORY_GIB = 32
-# Dollars per hour, modal.com/pricing, 2026-12-24.
+# Dollars per hour, modal.com/pricing, on this day.
+PRICES_FROM = "2026-12-24"
 GPU_RATE = {"h100": 4.291, "a100": 2.689, "cpu": 0.0}
 CORE_RATE, GIB_RATE = 0.0472, 0.00799
 

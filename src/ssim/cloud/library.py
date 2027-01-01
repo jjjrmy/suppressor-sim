@@ -22,6 +22,8 @@ RECORD, FILE, CAN, MOUNT, SETUP = "run.json", "result.ssim", "can.stl", "mount.s
 # What a run is shown with until it has a results file
 WATCHED = (CAN, MOUNT, SETUP)
 READINGS = "readings.json"
+# The score of a file from before files held their own. The file itself is never changed.
+SCORE = "score.json"
 FORMAT = "ssim/1"
 GOING = ("sending", "preparing", "queued", "running", "packing", "waiting", "ready")
 ID = r"[\w-][\w.-]{0,119}"
@@ -97,6 +99,11 @@ def _version(manifest: dict) -> int:
     return min(int(solver_version(solver.get(k) or {})) for k in ("can", "bare"))
 
 
+def short(score: dict) -> dict:
+    """A file's score as the history lists it: the overall one and each measure's, None where a figure is missing"""
+    return {"version": score["version"], "overall": score["overall"], **{k: one and one["score"] for k, one in score["measures"].items()}}
+
+
 def facts(file) -> dict:
     """What the history shows of a results file, from its manifest. The app checks the rest when it opens the file."""
     try:
@@ -120,6 +127,7 @@ def facts(file) -> dict:
                       "built_in": built_in if built_in is not None else m["can"].get("can_thread") == setup["thread"],
                       **({"port_mm": port} if (port := _number(setup.get("port_mm"))) else {})},
             "dB": can.get("front_dB") or None, "side_dB": can.get("side_dB") or None, "cost": _number(cost), "levels": {"can": level(can), "bare": level(bare)},
+            **({"score": short(score)} if (score := m["results"].get("score")) else {}),
         }
     except (KeyError, TypeError, AttributeError, ValueError, zipfile.BadZipFile):
         raise ValueError("This is not a simulation results file, or it is damaged") from None
@@ -139,6 +147,7 @@ def keep(data: bytes) -> str:
     fresh = place / (FILE + ".new")
     fresh.write_bytes(data)
     os.replace(fresh, place / FILE)
+    (place / SCORE).unlink(missing_ok=True)
     put(found, state="saved", size=len(data))
     return found["id"]
 
@@ -148,6 +157,49 @@ def file(run_id: str) -> Path:
     if need(run_id)["state"] != "saved" or not path.exists():
         raise LookupError("This run has no results file")
     return path
+
+
+def _score(run_id: str) -> dict | None:
+    path = folder(run_id) / SCORE
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def work_out_score(run_id: str) -> None:
+    """Needs numpy, so the web service has another container do it. What can't be scored is noted too, and not tried again."""
+    from ssim.results.score import of_file
+
+    if (path := folder(run_id) / FILE).exists():
+        _write(folder(run_id) / SCORE, of_file(path))
+
+
+def unscored() -> list[str]:
+    """Runs whose score nobody has worked out yet"""
+    return [run["id"] for run in _all() if run["state"] == "saved" and "score" not in run and not (folder(run["id"]) / SCORE).exists()]
+
+
+def _scored(run: dict) -> dict:
+    """A run with the score that was worked out later in its record"""
+    if run["state"] != "saved" or "score" in run or not (found := _score(run["id"])):
+        return run
+    return put(run, score=short(found))
+
+
+def add_score(run_id: str, copy: Path) -> None:
+    """Puts a score that was worked out later into a copy of its file"""
+    found = _score(run_id)
+    if not found or _manifest(copy)["results"].get("score"):
+        return
+    when, fresh = copy.stat(), copy.with_name(copy.name + ".new")
+    with zipfile.ZipFile(copy) as old, zipfile.ZipFile(fresh, "w") as new:
+        for item in old.infolist():
+            data = old.read(item)
+            if item.filename == "manifest.json":
+                manifest = json.loads(data)
+                manifest["results"]["score"] = found
+                data = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode()
+            new.writestr(item, data)
+    os.utime(fresh, ns=(when.st_atime_ns, when.st_mtime_ns))
+    os.replace(fresh, copy)
 
 
 def watched(run_id: str, name: str) -> Path:
@@ -339,7 +391,7 @@ def _all() -> list[dict]:
 
 def history(ended, solver: str) -> dict:
     sync(ended, solver)
-    known = [run if "solver_version" in run else _dated(run) for run in _all()]
+    known = [_scored(run if "solver_version" in run else _dated(run)) for run in _all()]
     runs = [run | {"watchable": run["state"] in GOING and (folder(run["id"]) / SETUP).exists()} | _span(run) for run in known]
     return {"runs": sorted(runs, key=lambda r: datetime.fromisoformat(r["started"]), reverse=True), "readings": _readings(), "modal": {"connected": True}}
 

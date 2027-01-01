@@ -22,6 +22,7 @@ It is a zip holding `mimetype` (first, uncompressed, `application/x-ssim`), `man
 | `results.can.in_front_dB` | The same for the one spot in front, `"8.1 dB"`, or `null` when there is no valid figure |
 | `results.can.in_front_note` | Why `in_front_dB` is `null`, otherwise `null` |
 | `results.can.side_dB` | The same for the spot 300 mm to the side of the muzzle |
+| `results.score` | The [score](#score) |
 | `results.can.gpu`, `wall_s`, `cost_usd` | What this run ran on, how long it took, and its cost in dollars at Modal's list prices, before credits |
 | `results.bare.gpu`, `wall_s`, `cost_usd` | The same for the bare run. Several files can share one bare run, so don't add it up across files |
 | `results.can.spl_1m_dB`, `spl_1m_dBA`, `spl_ear_dB`, `spl_ear_dBA` | Peak level 1 m from the muzzle (MIL-STD-1474E) and at the shooter's ear, as numbers. The same four are in `results.bare`. `null` when there is no valid figure |
@@ -138,7 +139,7 @@ The same fields as `vol`, at the same times, over a larger box with coarser cell
 
 ### `plane` and `planeWide`: the gas on the cut through the bore
 
-On y = 0, at the solver's finest cells and over the same box as `vol`, reaching back to 48 mm behind the muzzle in a run with a bullet. Missing when the run saved no mid-plane files. `planeWide` has the same layout, times and scales in 2 mm cells, out to 120 mm each side and 200 mm past the exit. Use it outside `plane` only; files from before 26 December 2026 don't have it. Runs since then save a frame every 0.025 ms for the first 1.5 ms of the run, then every 0.1 ms. Earlier ones have one every 0.25 ms.
+On y = 0, at the solver's finest cells and over the same box as `vol`, reaching back to 48 mm behind the muzzle in a run with a bullet. Missing when the run saved no mid-plane files. `planeWide` has the same layout, times and scales in 2 mm cells, out to 120 mm each side and 200 mm past the exit, and as far back as `plane`. Use it outside `plane` only. Files from before 26 December 2026 don't have it, and in files from before 1 January 2027 it starts 60 mm behind the exit. Runs since then save a frame every 0.025 ms for the first 1.5 ms of the run, then every 0.1 ms. Earlier ones have one every 0.25 ms.
 
 - `nx`, `nz`, `h`, `x0`, `z0`: cells across, cells along, cell size, and the centre of the first cell. The can and bare runs can have different cells
 - `times`: one per frame, not evenly spaced. A run with a bullet starts below 0, like `vol`; others can start just before 0
@@ -184,6 +185,25 @@ Code 0 is solid. Otherwise `x = (c − 1) / 254`, and the value is `lo + (hi −
 | `total_J` | Heat into the can from one shot |
 | `parts` | `[{ "name": "B1", "J": 210 }]` |
 | `string` | `{ "material": "Inconel 718", "limit_K": 980, "rounds_per_min": 60, "shots": [0, 1, …], "K": [293, …] }`, the hottest part after each shot |
+
+## Score
+
+`results.score` puts four measures of the can on a scale from 0 to 100, higher is better, and weighs them into one overall score. Missing in older files. The run service works it out for the ones it keeps, a little after it first lists them, adds it to the copies it sends, and lists it as `score` in `GET /library`: `{version, overall, quiet, bolt_push, size, exit_gas}`, with `null` for a missing figure. The scales and shares are also in `contract/data.json` under `score`, so an app can work it out for such a file.
+
+| Measure | Share | 0 | 100 | Worked out from |
+|---|---|---|---|---|
+| `quiet` | 40% | 0 dB | 30 dB. 10 dB for .22 LR, 35 dB for 5.56 and .300 BLK | `bare.spl_ear_dBA` minus `can.spl_ear_dBA` |
+| `bolt_push` | 30% | 2.00× | 1.00× | `can.push` |
+| `size` | 15% | 250 mm, 600 g | 100 mm, 75 g | The mean of a score for `can.len` and one for the weight |
+| `exit_gas` | 15% | The same as bare | 60% cooler | (`bare.exit` − `can.exit`) / (`bare.exit` − 293.15 K) |
+
+- **Between the ends** a score is a straight line, and beyond them it stays at 0 or 100.
+- **The weight** is in `setup.material`, or in `pa6cf` when none was picked. `heat.strings[m].mass_kg` of any material divided by its density is the can's volume of metal. In a run without heat figures `ssim` measures the metal in the can's STL, with overlapping bodies counted once. An app that can't do that should treat `size` as missing.
+- **The fields:** `version`, `overall` and `measures`. Each measure has a whole `score` and the figures behind it: `dB`; `ratio`; `length_mm`, `mass_g` and `material`; `K` and `bare_K`.
+- **Rounding:** `overall` comes from the scores before they are rounded. Scores and grams are then rounded to whole numbers, halves up, as `Math.round` does.
+- **Missing figures:** a measure without its figures is `null`, and then so is `overall`. Don't count it as 0.
+- **`version`** goes up when the same figures can give another score. Work it out again for a file with another version.
+- **Compare scores** only between runs with the same cartridge, load, barrel and cell sizes. The ends are our choice, based on runs in .22 LR and 9mm. For the rifle cartridges they are a guess.
 
 ## `results/live-can.json`
 

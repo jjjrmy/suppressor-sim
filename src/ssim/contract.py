@@ -14,6 +14,7 @@ from ssim.ballistics.data import load_cartridge
 from ssim.ballistics.units import GRAIN
 from ssim.cloud import site, spend
 from ssim.geometry import clearance, plain
+from ssim.results import score
 from ssim.results.pack import FORMAT
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -90,6 +91,7 @@ def data() -> dict:
         "hours": {"min": site.MIN_HOURS, "max": site.MAX_HOURS, "bare": site.BARE_HOURS},
         "cap": {"min_usd": site.MIN_CAP},
         "port_cells": {"mm": list(site.PORT_MM), "default": 1, "hours_max": site.MAX_PORT_HOURS},
+        "score": score.scales(),
     }
 
 
