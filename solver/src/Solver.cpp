@@ -126,7 +126,7 @@ void check_keys ()
     using Names = std::set<std::string>;
     const std::map<std::string, Names> known{
         {"run", {"stop_time", "max_step", "cfl", "slice_dt", "slice_dt_late", "slice_switch", "diag_int", "plane_z", "wall_limit_s", "out",
-                 "rho_min", "p_min", "checkpoint_wall_s", "restart", "debug_cells", "flux", "limiter", "scheme"}},
+                 "rho_min", "p_min", "checkpoint_wall_s", "restart", "debug_cells", "trial", "flux", "limiter", "scheme"}},
         {"field", {"box", "level", "dt", "dt_late", "switch_time", "wide_box", "wide_level", "gas", "wall_level"}},
         {"gas", {"gamma_air", "R_air", "gamma_gas", "R_gas", "b_gas", "p_ambient", "T_ambient", "Y_ambient"}},
         {"bc", {"lo", "hi"}},
@@ -191,6 +191,7 @@ Solver::Solver ()
         pp.query("checkpoint_wall_s", m_chk_wall);
         pp.query("restart", m_restart);
         pp.query("debug_cells", m_debug);
+        pp.query("trial", m_trial);
         std::string lim = "vanleer", scheme = "hancock", flux = "hybrid";
         pp.query("flux", flux);
         m_flux = choice("run.flux", flux, {"hybrid", "hllc", "hll"});
@@ -512,7 +513,7 @@ void Solver::MakeNewLevelFromScratch (int lev, Real, BoxArray const& ba, Distrib
     auto& L = m_lev[lev];
     L.U.define(ba, dm, NCONS, 2);
     L.Q.define(ba, dm, NCONS, 3);
-    L.give.define(ba, dm, NCONS, 1);
+    L.give.define(ba, dm, NCONS + 1, 1);
     L.give.setVal(0);
     L.far.define(ba, dm, 1, 4);
     L.far.setVal(0);
@@ -1178,6 +1179,7 @@ void Solver::update (int lev, Real dt)
                     if (there <= 0 || !bx.contains(iv)) { return {0}; }
                     for (int q = 0; q < 6; ++q) {
                         if (!partner(q, o)) { continue; }
+                        HostDevice::Atomic::Add(&give(o,NCONS), Real(1) / 6);
                         for (int m = 0; m < NCONS; ++m) {
                             HostDevice::Atomic::Add(&give(o,m), far(o) / 6 / there * (sum[m] - vol * h(i,j,k,m)));
                         }
@@ -1225,7 +1227,7 @@ void Solver::update (int lev, Real dt)
     }
     L.gave = amrex::get<0>(gave.value(give_ops)) > 0;
     const auto total = counts.value(ops);
-    if (m_debug && amrex::get<0>(total) && m_dumps < 12) { list_floored(lev, false); }
+    if (m_debug && amrex::get<0>(total) && m_dumps < 40) { list_floored(lev, false); }
     if (amrex::get<1>(total)) { throw std::runtime_error("NaN in the solution" + list_floored(lev, true)); }
     m_fixes += amrex::get<0>(total);
 }
@@ -1238,11 +1240,11 @@ void Solver::hand_over (int lev)
     auto const& period = geom[lev].periodicity();
     if (lev < finest_level) {
         auto& F = m_lev[lev+1];
-        MultiFab sum(boxArray(lev), DistributionMap(lev), NCONS, 0);
+        MultiFab sum(boxArray(lev), DistributionMap(lev), NCONS + 1, 0);
         sum.setVal(0);
-        sum.ParallelAdd(L.give, 0, 0, NCONS, IntVect(1), IntVect(0), period);
-        MultiFab part(amrex::coarsen(F.U.boxArray(), refRatio(lev)), F.U.DistributionMap(), NCONS, 0);
-        part.ParallelCopy(sum, 0, 0, NCONS);
+        sum.ParallelAdd(L.give, 0, 0, NCONS + 1, IntVect(1), IntVect(0), period);
+        MultiFab part(amrex::coarsen(F.U.boxArray(), refRatio(lev)), F.U.DistributionMap(), NCONS + 1, 0);
+        part.ParallelCopy(sum, 0, 0, NCONS + 1);
         MultiFab amount(F.U.boxArray(), F.U.DistributionMap(), NCONS, 1);
         amount.setVal(0);
 #ifdef AMREX_USE_OMP
@@ -1251,13 +1253,23 @@ void Solver::hand_over (int lev)
         for (MFIter mfi(part); mfi.isValid(); ++mfi) {
             auto const& p = part[mfi].const_array();
             auto const& v = F.V1[mfi].const_array();
+            auto const& u = F.U[mfi].const_array();
             auto const& a = amount[mfi].array();
+            const bool flat = m_trial == 0;
             ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                Real vol = 0;
-                for (int n = 0; n < 8; ++n) { vol += v(2*i + (n & 1), 2*j + ((n >> 1) & 1), 2*k + (n >> 2)) / 8; }
+                Real vol = 0, mean[NCONS] = {};
                 for (int n = 0; n < 8; ++n) {
                     const IntVect f(2*i + (n & 1), 2*j + ((n >> 1) & 1), 2*k + (n >> 2));
-                    for (int m = 0; m < NCONS; ++m) { a(f,m) = vol > 0 ? p(i,j,k,m) * v(f) / vol : Real(0); }
+                    vol += v(f) / 8;
+                    for (int m = 0; m < NCONS; ++m) { mean[m] += v(f) / 8 * u(f,m); }
+                }
+                // Slivers took a share of this gas. Each small cell gives that share of its own, or a thin one beside dense ones would run empty.
+                const Real taken = flat ? Real(0) : p(i,j,k,NCONS);
+                for (int n = 0; n < 8; ++n) {
+                    const IntVect f(2*i + (n & 1), 2*j + ((n >> 1) & 1), 2*k + (n >> 2));
+                    for (int m = 0; m < NCONS; ++m) {
+                        a(f,m) = vol > 0 ? v(f) * ((p(i,j,k,m) + taken * mean[m]) / vol - taken * u(f,m)) : Real(0);
+                    }
                 }
             });
         }
@@ -1436,7 +1448,23 @@ void Solver::euler_step (Real dt, bool hancock)
         update(lev, dt);
         if (m_turb.on) { react(lev, dt); }
     }
+    auto trace = [&] (char const* when) {
+        if (!m_debug || finest_level < 6) { return; }
+        for (double z : {48.43e-3, 48.93e-3, 49.43e-3}) {
+            IntVect iv;
+            const double x[3] = {7.75e-3, 0.25e-3, z};
+            for (int d = 0; d < 3; ++d) { iv[d] = int(std::floor((x[d] - geom[6].ProbLo(d)) / geom[6].CellSize(d))); }
+            for (MFIter mfi(m_lev[6].U); mfi.isValid(); ++mfi) {
+                if (!mfi.validbox().contains(iv)) { continue; }
+                amrex::Print() << "trace " << when << " step " << m_step << " t " << m_time << " dt " << dt << " z " << z << " V " << m_lev[6].V1[mfi].sum<RunOn::Device>(Box(iv, iv), 0);
+                for (int m = 0; m < 5; ++m) { amrex::Print() << ' ' << m_lev[6].U[mfi].sum<RunOn::Device>(Box(iv, iv), m); }
+                amrex::Print() << "\n";
+            }
+        }
+    };
+    trace("before");
     for (int lev = 0; lev <= finest_level; ++lev) { hand_over(lev); }
+    trace("after");
     average_down();
 }
 

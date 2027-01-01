@@ -205,7 +205,7 @@ public:
     // Wall seconds between checkpoints; run.restart continues from the one in run.out.
     amrex::Real m_chk_wall = 600;
     bool m_restart = false, m_debug = false;
-    int m_dumps = 0;
+    int m_dumps = 0, m_trial = 1;
     // The bullet base position that releases the until_exit zones.
     amrex::Real m_drop_z = 1e30;
     bool m_dropped = false;

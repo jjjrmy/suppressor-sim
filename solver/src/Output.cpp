@@ -393,7 +393,7 @@ void Solver::list_stranded () const
 
 std::string Solver::list_floored (int lev, bool lost)
 {
-    const int most = lost ? 4 : 12;
+    const int most = lost ? 4 : 40;
     int found = 0;
     int& shown = lost ? found : m_dumps;
     std::ostringstream first;
