@@ -21,7 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SRC = ROOT / "src"
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 # Pinned: the installer uses Modal's sign-in, which has no public Python call.
 MODAL = "modal==1.7.1"
 ENTRY = "ssim.cloud.home"
