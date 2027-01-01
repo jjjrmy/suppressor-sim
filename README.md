@@ -289,6 +289,7 @@ A website, a desktop or phone app, or a script can use a simulator installed the
 | `GET /library/<id>/file` | The `.gcsim` of a saved run. Takes range requests. A run from before files held a [score](docs/gcsim-format.md#score) gets one added to the copy that is sent |
 | `GET /library/<id>/can`, `/mount`, `/setup` | The can's STL, an uploaded adapter's STL and your `app` object, while the run goes |
 | `GET /library/<id>/live`, `/live/<n>` | The [flow so far](docs/live-frames.md) while the run goes: the list of frames, and one frame |
+| `GET /library/<id>/report` | Why a [failed run](#when-a-run-fails) failed, without the can. Simulators before this don't have it |
 | `POST /library/<id>/cancel` | Stops a run |
 | `POST /library/<id>/resume` | Goes on with a `stopped` run: `{"hours": 1}` |
 | `PUT /library/<id>/share` | Shares a saved run. The body is a [shared copy](docs/gcsim-format.md#shared-copies) your app makes. Answers `{"token", "address", "at", "size"}`, which `GET /library` also gives as the run's `share`. Sharing again ends the old token |
@@ -390,11 +391,18 @@ Each run in `GET /library` has a `state`:
 | `preparing`, `queued`, `running`, `waiting`, `packing`, `ready` | Under way. `live` can have `t_ms` of `stop_ms` simulated, and `cost_usd` so far, and `frames` says how much of the [flow](docs/live-frames.md) can be drawn already |
 | `saved` | Done, and its file can be downloaded. `dB` is the headline figure |
 | `stopped` | Ran out of time. It can be resumed. An update with a new solver cancels it |
-| `failed`, `cancelled` | Ended. `reason` says why |
+| `failed`, `cancelled` | Ended. `reason` says why. `"report": true` means there is a [report](#when-a-run-fails) |
 
 A run's `solver_version` is the solver it was made with. For a saved run it is the older of the can's and the bare run's. When it is lower than the one in `GET /version`, running the same setup again can give different figures. Neither field is there on an older simulator, or on a run that ended before its version was kept.
 
 Runs go on without your app. The simulator moves a finished run into the history the next time something asks for `/library`.
+
+### When a run fails
+
+When the solver itself gives up, the simulator keeps two things, and a failed run can't be resumed from either:
+
+- **A report,** until the run is deleted. `GET /library/<id>/report` gives it as JSON: the `reason`, the run's `setup`, the solver's settings (`inputs`), `solver_version`, `solver_commit`, `gpu`, and the last lines of the solver's `log`. If the numbers blew up, `cells` lists the first bad cells and their neighbours. `bare` is `true` when it was the bare muzzle's run that failed. The STL, the run's name, the adapter's name and the settings that follow the can's shape are left out. Lengths along the barrel and the place of the failure are in it, so let the user read it before they send it to anyone.
+- **Its last save,** in the user's own Modal volume, with the can's STL. It is there to find the cause with. Only the newest failed run has one, for 14 days or until the run is deleted. `save` in the report has its `path` on the volume and the time it is kept `until`, or is `null`. An old one is deleted the next time something asks for `/library`.
 
 ### An adapter of the user's own
 

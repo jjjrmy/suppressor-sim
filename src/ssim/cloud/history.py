@@ -1,5 +1,6 @@
 """Run history. Finished runs are the .gcsim files in one local folder; the rest are pending records on Modal."""
 
+import contextlib
 import hashlib
 import io
 import json
@@ -136,6 +137,37 @@ def confirm_local(records: list[dict]) -> list[dict]:
         else:
             rest.append(record)
     return rest
+
+
+def kept() -> dict[str, dict]:
+    """The last saves of failed runs that Modal still holds, by run id. Deletes those past their limit."""
+    import modal
+
+    from ssim.cloud import failed
+    from ssim.cloud.app import volume
+
+    notes = {}
+    with contextlib.suppress(FileNotFoundError, modal.exception.NotFoundError):
+        for entry in volume.iterdir(f"/{failed.FOLDER}", recursive=False):
+            run_id = Path(entry.path).name
+            notes[run_id] = None
+            with contextlib.suppress(FileNotFoundError, modal.exception.NotFoundError, ValueError):
+                notes[run_id] = json.loads(b"".join(volume.read_file(f"{failed.FOLDER}/{run_id}/{failed.NOTE}")))
+    for run_id in failed.stale(notes):
+        drop(run_id)
+        del notes[run_id]
+    return notes
+
+
+def drop(run_id: str) -> None:
+    """Delete a failed run's last save."""
+    import modal
+
+    from ssim.cloud import failed
+    from ssim.cloud.app import volume
+
+    with contextlib.suppress(FileNotFoundError, modal.exception.NotFoundError):
+        volume.remove_file(f"{failed.FOLDER}/{run_id}", recursive=True)
 
 
 def clear(record: dict) -> None:

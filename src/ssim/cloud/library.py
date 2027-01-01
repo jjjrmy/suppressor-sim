@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ssim import SOLVER_VERSION, solver_version
-from ssim.cloud import live, remote, site
+from ssim.cloud import failed, live, remote, site
 
 FOLDER = "_library"
 RECORD, FILE, CAN, MOUNT, SETUP = "run.json", "result.ssim", "can.stl", "mount.stl", "setup.json"
@@ -24,6 +24,8 @@ WATCHED = (CAN, MOUNT, SETUP)
 READINGS = "readings.json"
 # The score of a file from before files held their own. The file itself is never changed.
 SCORE = "score.json"
+# Why a run failed, without its can
+REPORT = "report.json"
 FORMAT = "ssim/1"
 GOING = ("sending", "preparing", "queued", "running", "packing", "waiting", "ready")
 ID = r"[\w-][\w.-]{0,119}"
@@ -219,6 +221,26 @@ def frame(run_id: str, n: int | None = None) -> Path:
     return path
 
 
+def put_report(run_id: str, told: dict) -> None:
+    """Runs from the command line have no history here, and a run deleted by now doesn't come back."""
+    if (folder(run_id) / RECORD).exists():
+        _write(folder(run_id) / REPORT, told)
+
+
+def _has_report(run: dict) -> bool:
+    return run["state"] == "failed" and (folder(run["id"]) / REPORT).exists()
+
+
+def report(run_id: str) -> dict:
+    """Why a run failed, with its setup and where its last save is while there is one"""
+    run = need(run_id)
+    if not _has_report(run):
+        raise LookupError("This run has no report")
+    # An uploaded adapter has a name of the user's own.
+    setup, kept = {k: v for k, v in run["setup"].items() if k != "mount"}, failed.note(run_id)
+    return json.loads((folder(run_id) / REPORT).read_text()) | {"setup": setup, "save": {"path": f"{failed.FOLDER}/{run_id}", "until": kept["until"]} if kept else None}
+
+
 def _span(run: dict) -> dict:
     pending = site.record(run["id"]) if run["state"] in GOING else None
     frames = live.span(remote.VOLUME / pending["name"]) if pending else None
@@ -232,6 +254,7 @@ def remove(run_id: str) -> None:
     pending = site.record(run_id)
     if pending:
         site.forget(pending)
+    failed.drop(run_id)
     _write(_root() / READINGS, [r for r in _readings() if r["run"] != run_id])
     shutil.rmtree(folder(run_id))
 
@@ -383,6 +406,7 @@ def sync(ended, stop, solver: str) -> None:
     for run in _all():
         if run["state"] in GOING and run["id"] not in pending and _age(run) > LOST_S:
             _ended(run, "failed", "Modal has no record of this run")
+    failed.tidy(lambda run_id: get(run_id) is None)
 
 
 def _all() -> list[dict]:
@@ -392,7 +416,7 @@ def _all() -> list[dict]:
 def history(ended, stop, solver: str) -> dict:
     sync(ended, stop, solver)
     known = [_scored(run if "solver_version" in run else _dated(run)) for run in _all()]
-    runs = [run | {"watchable": run["state"] in GOING and (folder(run["id"]) / SETUP).exists()} | _span(run) for run in known]
+    runs = [run | {"watchable": run["state"] in GOING and (folder(run["id"]) / SETUP).exists()} | ({"report": True} if _has_report(run) else {}) | _span(run) for run in known]
     return {"runs": sorted(runs, key=lambda r: datetime.fromisoformat(r["started"]), reverse=True), "readings": _readings(), "modal": {"connected": True}}
 
 

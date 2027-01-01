@@ -29,6 +29,8 @@ LIVE_S = 30
 GRACE_S = 900
 STARTED = "started"
 HASHES = "hashes.json"
+# How the last call ended.
+RESULTS = "result.json"
 UPDATED = "The simulator was updated before it finished. Start it again"
 RESULT = "result.ssim"
 PART = ".part"
@@ -224,6 +226,7 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str], solver:
     if stopped():
         return CANCELLED
     (case / STARTED).write_text(f"{time.time()} {_call_id()}")
+    (case / RESULTS).unlink(missing_ok=True)
     _commit()
     info = json.loads((case / "run.json").read_text()) if (case / "run.json").exists() else {}
     if "run_id" in info:
@@ -304,14 +307,14 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str], solver:
               **({"precision": precision} if precision else {})}
     # Lets the download be checked before the run is deleted from the volume.
     (case / HASHES).write_text(json.dumps({f.name: sha256(f) for f in sorted(out.iterdir()) if f.is_file()}))
-    (case / "result.json").write_text(json.dumps(result, indent=2))
+    (case / RESULTS).write_text(json.dumps(result, indent=2))
     _commit()
     if "run_id" in info:
-        _close(case, info, result, text)
+        _close(case, scratch, info, result, text)
     return result
 
 
-def _close(case: Path, info: dict, result: dict, text: str) -> None:
+def _close(case: Path, scratch: Path, info: dict, result: dict, text: str) -> None:
     from ssim.cloud.machines import cost
 
     wall = info.get("wall_s", 0) + result["wall_s"]
@@ -323,9 +326,28 @@ def _close(case: Path, info: dict, result: dict, text: str) -> None:
     note(info, cost_usd=info["cost_usd"])
     if result["status"] == "done":
         after(case, info)
-    else:
-        why = reason(text) if result["status"] == "failed" else "ran out of time; it can be resumed"
-        note(info, state=result["status"], reason=why)
+        return
+    why = "ran out of time; it can be resumed"
+    if result["status"] == "failed":
+        why = reason(text)
+        # Before the state changes, because the rest of a failed run is deleted soon after.
+        _keep(scratch, info, result, why)
+    note(info, state=result["status"], reason=why)
+
+
+def _keep(scratch: Path, info: dict, result: dict, why: str) -> None:
+    """Leave a failed run's report and last save. It has failed just the same if that doesn't work."""
+    try:
+        from ssim.cloud import failed, library
+
+        path = VOLUME / PENDING / f"{info['run_id']}.json"
+        owner = (read_record(path) if path.exists() else {}).get("for") or info["run_id"]
+        recover(scratch / "out")
+        library.put_report(owner, failed.report(scratch, info, result, why))
+        failed.keep(scratch, info, owner, why)
+        _commit()
+    except Exception:
+        traceback.print_exc()
 
 
 def _call_id() -> str | None:
@@ -343,6 +365,7 @@ def device() -> str:
 def check() -> None:
     """Fails where a run would: imports what `solve` only imports on its way, and looks for the solver."""
     import ssim.acoustics.run
+    import ssim.cloud.failed
     import ssim.cloud.library
     import ssim.cloud.pairing
     import ssim.results.pack
