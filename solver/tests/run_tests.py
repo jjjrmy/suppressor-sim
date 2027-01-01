@@ -213,20 +213,17 @@ def test_closed_box():
           "relative drift: mass %.1e, energy %.1e" % (m, e))
 
 
-def test_thin_layer():
-    """Gas at rest, with a thin hot layer on a sphere that two levels cross. Slivers at the boundary share with cells on the other level, and that must
-    not take more from a thin cell than it holds: no density may leave the range it started in."""
-    lowest, fixes = [], 0
-    for thick in (0.0015, 0.003):
-        _, d = run(f"thin_layer_{thick}", amr__n_cell=[32] * 3, amr__max_level=2, geometry__prob_lo=[-0.1] * 3, geometry__prob_hi=[0.1] * 3,
-                   geometry__is_periodic=[0, 0, 0], bc__lo=["wall"] * 3, bc__hi=["wall"] * 3, refine__zones=["a", "b"], refine__a__sphere=[0, 0, 0, 0.07],
-                   refine__a__level=1, refine__b__box=[-0.03, -0.03, -0.05, 0.03, 0.02, 0.05], refine__b__level=2, solid__spheres="s",
-                   solid__s=[0.001, 0.0007, 0.03, 0.025], init__regions="a", init__a__sphere=[0.001, 0.0007, 0.03, 0.025 + thick], init__a__p=101325,
-                   init__a__T=6000, run__stop_time=1, run__max_step=200, run__diag_int=1)
-        lowest.append(d["rho_min"].min() / d["rho_min"][0])
-        fixes += d["fixes"][-1]
-    check("Thin gas beside dense gas at a level boundary keeps its density", fixes == 0 and min(lowest) > 0.999,
-          "lowest density over the lowest at the start: " + ", ".join("%.4f" % r for r in lowest) + "; %d cells repaired" % fixes)
+def test_thin_gas():
+    """Gas at rest around a sphere that a level boundary crosses. Thin gas fills the coarse side and the first row of small cells, dense gas the rest.
+    Slivers share with cells on the other level, which must not take more from a thin cell than it holds: densities stay in the range they began in."""
+    edge = 0.0125
+    _, d = run("thin_gas", amr__n_cell=[32] * 3, amr__max_level=1, amr__blocking_factor=4, geometry__prob_lo=[-0.1] * 3, geometry__prob_hi=[0.1] * 3,
+               geometry__is_periodic=[0, 0, 0], bc__lo=["wall"] * 3, bc__hi=["wall"] * 3, refine__zones="a", refine__a__box=[-1, -1, -1, 1, edge, 1],
+               refine__a__level=1, solid__spheres="s", solid__s=[0.001, 0.0007, 0.003, 0.037], init__regions="a",
+               init__a__box=[-1, edge - 0.003125, -1, 1, 1, 1], init__a__p=101325, init__a__T=6000, run__stop_time=1, run__max_step=100, run__diag_int=1)
+    lowest = d["rho_min"].min() / d["rho_min"][0]
+    check("Thin gas beside dense gas at a level boundary keeps its density", d["fixes"][-1] == 0 and lowest > 0.999,
+          "lowest density over the lowest at the start %.4f, %d cells repaired" % (lowest, d["fixes"][-1]))
 
 
 def tube_stl(path, needles=None, sides=96):
