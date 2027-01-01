@@ -15,7 +15,7 @@ Give it a can as an STL or STEP file and a cartridge load. It works out the gas 
 
 Each can is compared with a bare muzzle, using the same load and barrel.
 
-**Anyone can run it:** in your own cloud account, from the command line or on your own GPU. See [Run it yourself](#run-it-yourself). `uv run ssim tui` runs a can on your own GPU or on Modal and shows the results in 3D in the terminal. For a graphical interface, use an app that supports the solver or [build your own](#build-your-own-ui).
+**Anyone can run it:** in your own cloud account, from the command line or on your own GPU. See [Run it yourself](#run-it-yourself). [The terminal app](#the-terminal-app) does all of it in one window, with the results in 3D. You can also use another app that supports the solver, or [build your own](#build-your-own-ui).
 
 **On this page:** [One shot](#one-shot) · [Run it yourself](#run-it-yourself) · [Build your own UI](#build-your-own-ui) · [How it works](#how-it-works) · [The hard parts](#the-hard-parts) · [Why AMReX](#why-amrex) · [What to trust](#what-to-trust) · [Layout](#layout)
 
@@ -57,7 +57,7 @@ All pictures here are simulated: 9mm 147 gr subsonic from a 16 in barrel, on a f
 
 ## Run it yourself
 
-Anyone can run this solver, with any interface or none. There are four ways to do a full 3D run:
+Anyone can run this solver, with any interface or none. There are four ways to do a full 3D run, and [the terminal app](#the-terminal-app) does B, C and D for you:
 
 | | Good for | You need |
 |---|---|---|
@@ -69,6 +69,49 @@ Anyone can run this solver, with any interface or none. There are four ways to d
 A and B rent a GPU by the second, so **runs cost real money**. In our tests on an H100, a baffled can took 45 minutes and $3.58, a flow-through can 139 minutes and $11.01, and the bare muzzle each is compared with 18 minutes and $1.45. Prices can change.
 
 You also need [uv](https://docs.astral.sh/uv/). For B, C and D, clone this repo and run `uv sync` in it.
+
+### The terminal app
+
+Sets up a can, runs it on Modal or on your own GPU, and plays the results in 3D, all in one terminal window.
+
+![The results of a baffled can in the terminal app: the can cut open with the hot gas in it, charts of the pressure, and the overall score](docs/images/tui-results.png)
+
+**Use [Ghostty](https://ghostty.org) for the best graphics** on a Mac or Linux. It draws the 3D view and the score chart as sharp images, and so do Kitty, WezTerm and iTerm2. Other terminals, such as the Mac's own Terminal, show them as coloured blocks. Make the window large: the figures need 110 columns.
+
+With [uv](https://docs.astral.sh/uv/) installed:
+
+```sh
+git clone https://github.com/jjjrmy/suppressor-sim
+cd suppressor-sim
+uv sync
+uv run ssim tui
+```
+
+![The home screen, with two finished runs and the places a run can happen](docs/images/tui-home.png)
+
+1. **Pick where it computes.** The Compute panel (`c`) shows your own GPU and CPU under Local, and Modal under Remote. It builds the solver for your computer or signs you in to Modal. If a tool is missing, it gives you the command to install it.
+2. **Start a run with `n`.** It asks where to run it, which can (an STL or STEP file, or a made-up can to try it out), the shot and the level of detail. Then it checks that the bullet clears the can. Esc goes back without losing your answers.
+3. **Wait for it.** The can and a bare muzzle are both run, and a finished bare muzzle with the same settings is used again. `s` stops a run on this computer, and `r` goes on from its last checkpoint.
+4. **Look at the results.** Press Enter on a finished run.
+
+![The first step of a new run: where it should run](docs/images/tui-new-run.png)
+
+**Runs on Modal cost real money.** You see an estimate, set a time limit, and nothing starts before you say yes to the price. Closing the window doesn't stop them: they go on and cost money until they end. Open the app again and press Enter on the run to follow, stop or download it. Modal [bills for a machine that fails to start](docs/modal.md#if-a-run-doesnt-start) until somebody stops it, so do look in again.
+
+**Runs on this computer** stop when you close the window, and up to 10 minutes of work is lost.
+
+To open a results file directly, run `uv run ssim tui my-can.gcsim`, or press `o` on the home screen.
+
+| In the results | |
+|---|---|
+| Space | Plays and pauses |
+| Arrow keys, or drag | Turn the can |
+| `+` and `-`, or scroll | Zoom |
+| `f` | Pressure, temperature, speed and more |
+| `b` | Switches between the can and the bare muzzle |
+| `1` and `2` | The next chart on the left and on the right |
+| `g` | Another way to draw the pictures, if they look wrong |
+| `?` | Every key, and the credits |
 
 ### A. Your own simulator on Modal
 
@@ -189,23 +232,6 @@ The last command writes one `.gcsim` file, the same kind an app gets from Modal.
 - **Never start a second run beside the first.** The GPU shares the Mac's memory, and running out of it has frozen the desktop.
 
 If you finish a whole can, please [tell us](https://github.com/jjjrmy/suppressor-sim/issues) which Mac you used and how long it took.
-
-### B, C or D in one window: `ssim tui`
-
-```sh
-uv run ssim tui
-```
-
-It does the steps of B, C and D for you, in the terminal:
-
-- **Finds your hardware:** an NVIDIA GPU, Apple silicon or only the CPU. It lists the tools that are missing with the command for each, and installs none of them itself. The Compute panel on the home screen (`c`) shows every place a run can happen, and builds the solver or signs you in to Modal from there.
-- **Asks one thing at a time:** `n` starts a new run. It asks where to run it, which can, the shot and the details, then checks that the bullet clears the can. There is a made-up can to try it out. The settings are those of the guides above, and esc goes back without losing your answers.
-- **Runs your can:** it runs the can and the bare muzzle, and writes the `.gcsim` file. A finished bare run with the same settings is used again.
-- **Stops and goes on:** `s` stops a run and `r` goes on from its last checkpoint. Closing the window also stops a solver on this computer, and up to 10 minutes of work is lost.
-- **Runs on Modal:** sign in once, in the Compute panel on the home screen. **This costs real money.** You see an estimate of the cost, set a time limit, and nothing starts before you say yes to the price. The can and the bare muzzle run at the same time, each on its own GPU. Closing the window doesn't stop them. They go on at Modal and cost money until they end, so open `ssim tui` again and press Enter on the run to follow, stop or download it. Modal [bills for a machine that fails to start](docs/modal.md#if-a-run-doesnt-start) until somebody stops it, so do look in again.
-- **Plays the results in 3D:** the can cut open, with the gas coloured by pressure, temperature, speed and more. Turn it with the arrow keys or the mouse. Charts under it compare the can with the bare muzzle, and `?` lists every key and the credits.
-
-To only look at results, give it a file or a run's folder: `uv run ssim tui my-can.gcsim`, or press `o` on the home screen. The picture is sharp in terminals that draw images, such as Kitty, Ghostty, WezTerm and iTerm2, and made of coloured blocks in others. `--graphics` picks another way to draw it, and so does the `g` key.
 
 ### Without a GPU: the instant estimate
 
