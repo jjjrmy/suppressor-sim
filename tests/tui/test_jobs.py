@@ -114,6 +114,13 @@ def test_a_failed_run_says_why(can_run):
     assert job.now.stage == "failed" and "Abort: NaN" in job.now.message and jobs.listed()[0].status.startswith("failed")
 
 
+def flat(value, at=()) -> dict:
+    """Every number and word in some JSON, by its place"""
+    if not isinstance(value, (dict, list)):
+        return {at: value}
+    return {k: v for key, one in (value.items() if isinstance(value, dict) else enumerate(value)) for k, v in flat(one, (*at, key)).items()}
+
+
 def test_the_same_settings_as_the_guide(backend, tmp_path):
     """The made-up can, through the real prep"""
     setup = jobs.Setup(None, "9mm-luger", "147-xtp-ultimate-max", "1/2x28", 16.0, "try")
@@ -131,8 +138,11 @@ def test_the_same_settings_as_the_guide(backend, tmp_path):
 
     assert cli.main(["geometry", "prep", str(tmp_path / "can.stl"), "--cartridge", "9mm-luger", "--load", "147-xtp-ultimate-max", "--barrel-thread", "1/2x28", "--out", guide[0]]) == 0
     case.prepare(tmp_path / "guide", tmp_path / "by-hand", guide[1:], ["amr.max_grid_iterations=100"], True)
-    for file in ("case.inputs", "handoff/handoff.json", "geometry/can.stl"):
+    for file in ("case.inputs", "geometry/can.stl"):
         assert (folder / file).read_bytes() == (tmp_path / "by-hand" / file).read_bytes()
+    # The guide's file was made on a Mac, and the last digits differ between systems.
+    made, stored = (flat(json.loads((one / "handoff/handoff.json").read_text())) for one in (folder, tmp_path / "by-hand"))
+    assert made.keys() == stored.keys() and all(made[k] == (pytest.approx(v, rel=1e-9, abs=1e-12) if isinstance(v, float) else v) for k, v in stored.items())
     row = jobs.listed()[0]
     assert (row.name, row.status, row.goes_on) == ("try", "stopped, starts over", True) and (folder / "bare/case.inputs").exists()
     with pytest.raises(ValueError, match="already a run"):
