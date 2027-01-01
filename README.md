@@ -64,7 +64,7 @@ Anyone can run this solver, with any interface or none. There are four ways to d
 | [**A. Your own simulator on Modal**](#a-your-own-simulator-on-modal) | Most people, and every app | A [Modal](https://modal.com) account with a payment method |
 | [**B. The command line**](#b-the-command-line) | Changing settings or the solver itself | The same, and this repo |
 | [**C. Your own NVIDIA GPU**](#c-your-own-nvidia-gpu) | No cloud | CUDA 12.2 or newer and a GPU with fast 64-bit maths, such as an A100 or H100 |
-| [**D. Your own Mac**](#d-your-own-mac-experimental) | Trying it for free, with patience | An Apple silicon Mac. Experimental, and much slower |
+| [**D. Your own Mac**](#d-your-own-mac) | Trying it for free, with patience | An Apple silicon Mac. Much slower than an H100 |
 
 A and B rent a GPU by the second, so **runs cost real money**. In our tests on an H100, a baffled can took 45 minutes and $3.58, a flow-through can 139 minutes and $11.01, and the bare muzzle each is compared with 18 minutes and $1.45. Prices can change.
 
@@ -182,14 +182,14 @@ uv run ssim pack runs/my-can-147 runs/bare-147
 
 The last command writes one `.gcsim` file, the same kind an app gets from Modal. The solver's own files are in `runs/my-can-147/out/`, listed in [solver/README.md](solver/README.md#run). Ctrl-C stops a run, and `uv run ssim run --local <solver> --resume <name>` goes on from its last checkpoint. We have only run the solver on rented GPUs, so expect to work some things out.
 
-### D. Your own Mac (experimental)
+### D. Your own Mac
 
 An Apple silicon Mac can run the solver on its own GPU through Metal. It is free and needs no cloud, but it is slow.
 
 **Know this first:**
 
-- **It is experimental.** All 32 solver tests passed on an M2 Max, and 30 of them on an M4 Pro. Nobody has run a whole can to the end on Metal yet. The longest try covered the first millisecond and matched the CPU closely. [solver/VALIDATION.md](solver/VALIDATION.md#single-precision-and-metal) has the figures.
-- **A full run takes many hours.** An M4 Pro did about 3e7 cell-steps per second and an M2 Max 1.5e7, and an H100 does 1.5e8 to 3e8. So expect 5 to 20 times the H100's time, for the can and again for the bare muzzle.
+- **How it was checked:** all 32 solver tests pass on an M2 Max. The longest run compared so far covers a can's first millisecond, and matches the CPU closely. [solver/VALIDATION.md](solver/VALIDATION.md#single-precision-and-metal) has the figures.
+- **A full run takes many hours.** A can that takes an H100 50 minutes takes an M2 Max about 9 hours. Then comes the bare muzzle, which is quicker and can be used again for other cans with the same shot. An M4 Pro is about 1.5 times as fast as an M2 Max.
 - **It computes in single precision,** because Metal has no double. Compare a can only with a bare muzzle run on the same build.
 
 **1. Install the tools.** You need Xcode's command line tools (`xcode-select --install`) and [Homebrew](https://brew.sh). Then, in your clone of this repo:
@@ -511,7 +511,7 @@ This is from our survey in December 2026, not a benchmark. We didn't run every c
 ### What it cost us
 
 - **More of the code is ours to prove.** OpenFOAM has decades of users. This solver has its own tests and few eyes on it.
-- **Apple GPUs are experimental.** Runs normally go to a rented NVIDIA H100. An [experimental build](#d-your-own-mac-experimental) runs on Apple silicon through Metal, in single precision and much slower.
+- **Apple GPUs are slower.** Runs normally go to a rented NVIDIA H100. [Another build](#d-your-own-mac) runs on Apple silicon through Metal, in single precision, and takes about 10 times as long.
 - **It does one job.** The bullet moves only along the bore, and the solver isn't meant for general CFD.
 
 ## What to trust

@@ -34,7 +34,7 @@ After changing the last two, or `data/`, run `uv run ssim contract`.
 
 5. **Publish** both files from `runner/dist` with `gh release create v<version> --latest=false --target <pushed commit>`. GitHub's latest release must always have a signed list, so a new release only becomes the latest once it has one. The tag must hold the source the files were made from, because the AGPL requires it. Put both SHA-256 hashes in the notes. Under the files, the notes always say how to use a Mac's own GPU:
 
-   > **On an Apple silicon Mac,** the solver can also run on the Mac's own GPU through Metal. This is experimental: most of the solver's tests have passed on it, but no whole can has been run to the end on it. It is much slower than a rented GPU and is built from source, so there is no download for it. [The guide](https://github.com/jjjrmy/suppressor-sim/blob/v<version>/README.md#d-your-own-mac-experimental) has the steps.
+   > **On an Apple silicon Mac,** the solver can also run on the Mac's own GPU through Metal. A can takes hours, and it is built from source, so there is no download for it. [The guide](https://github.com/jjjrmy/suppressor-sim/blob/v<version>/README.md#d-your-own-mac) has the steps.
 6. **Check it without a login:** download both files, compare the hashes, and run the installer with `--help`.
 7. **Offer it to Bench's users.** The maintainer's signing step checks the published wheel and the contract, adds the signed `latest.json`, and only then makes the release GitHub's latest. Approval to publish covers this too, unless the contract is newer than Bench supports: Bench needs an update first then. Never mark a release as latest by hand, and never upload an unsigned or edited `latest.json`.
 

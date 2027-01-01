@@ -23,7 +23,7 @@ The coupling is **one-way in the bore and two-way after it.** The barrel model p
 - **Conservative cut cells.** The grid is fixed and tracks the solid fraction of each cell, so gas can't leak through the 0.5–1 mm gap between bullet and baffle. The can is cut once from its STL. The bullet is a body of revolution moving along the axis, so its cut cells are computed from its shape at every step.
 - **AMReX** (BSD-3, C++) provides 3D cut cells from STL, state redistribution for tiny cells, grid refinement and CUDA. It has no public moving-body code, so the moving bullet is ours to build.
 - **64-bit arithmetic.** Production runs need GPUs with fast fp64, such as the H100 or A100. The L4, L40S and RTX cards are slow at it.
-- **CPU on the Mac.** The Mac is for development and coarse runs. AMReX has no Metal backend of its own, so the Metal build is experimental.
+- **CPU on the Mac.** The Mac is for development and coarse runs. AMReX has no Metal backend of its own, so the Metal build goes through SYCL.
 - **Our own barrel model.** No open code or data covers pistol and rifle powders well. It is fitted to published load data, and the fitter also accepts measured data for later.
 - **Calibers are data.** Adding one means adding files, not code.
 
