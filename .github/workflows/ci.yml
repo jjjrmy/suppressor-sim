@@ -12,10 +12,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  try:
+  tests:
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 60
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        names:
+          - thin_gas closed_box needles nan sod restart free_restart
+          - piston_mass piston_shock free_piston drop_zones zones
+          - nose_crossing shoulder dye records
+          - gap
+          - gap_friction outside_air
+          - gas_and_walls couette pipe rifling pipe_heat
+          - sphere vacuum standing_shock
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,6 +37,45 @@ jobs:
           key: amrex-${{ runner.os }}-${{ hashFiles('solver/CMakeLists.txt') }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: cmake -S solver -B solver/build && cmake --build solver/build -j 4
-      - run: TRIAL=0 uv run --locked python solver/tests/run_tests.py thin_gas || true
-      - run: uv run --locked python solver/tests/run_tests.py thin_gas || true
-      - run: grep -E '^(level|give)' solver/runs/tests/thin_gas/log.txt
+      - run: |
+          for t in ${{ matrix.names }}; do timeout 6000 uv run --locked python solver/tests/run_tests.py $t 2>&1 | tail -n 12 || true; done
+
+  same:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: solver/build/_deps
+          key: amrex-${{ runner.os }}-${{ hashFiles('solver/CMakeLists.txt') }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: cmake -S solver -B solver/build && cmake --build solver/build -j 4
+      - run: git worktree add ../before origin/nan-report && cmake -S ../before/solver -B ../before/solver/build && cmake --build ../before/solver/build -j 4
+      - run: |
+          SSIM_SOLVER=../before/solver/build/ssim_solver uv run --locked python solver/tests/run_tests.py thin_gas || true
+          for b in ../before/solver/build solver/build ../before/solver/build solver/build; do echo "HASHES $b"; ( time uv run --locked python solver/tests/fingerprint.py $b/ssim_solver ) 2>&1 | grep -v '^$'; done
+
+  macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: brew install libomp
+      - run: cmake -S solver -B solver/build -DOpenMP_ROOT=/opt/homebrew/opt/libomp -DCMAKE_CXX_FLAGS=-mcpu=native && cmake --build solver/build -j 4
+
+  metal:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: brew install adaptivecpp && acpp --acpp-version
+      - run: cmake -S solver -B solver/build-metal -DAMReX_GPU_BACKEND=SYCL -DCMAKE_CXX_COMPILER=$(which acpp) && cmake --build solver/build-metal -j 4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: |
+          if acpp-info | grep -A1 'Loaded backend.*Metal' | grep -q 'Found device'; then
+            SSIM_SINGLE=1 SSIM_SOLVER=solver/build-metal/ssim_solver uv run --locked python solver/tests/run_tests.py sod needles thin_gas || true
+          else echo "no Metal device"; fi

@@ -126,7 +126,7 @@ void check_keys ()
     using Names = std::set<std::string>;
     const std::map<std::string, Names> known{
         {"run", {"stop_time", "max_step", "cfl", "slice_dt", "slice_dt_late", "slice_switch", "diag_int", "plane_z", "wall_limit_s", "out",
-                 "rho_min", "p_min", "checkpoint_wall_s", "restart", "debug_cells", "trial", "flux", "limiter", "scheme"}},
+                 "rho_min", "p_min", "checkpoint_wall_s", "restart", "debug_cells", "flux", "limiter", "scheme"}},
         {"field", {"box", "level", "dt", "dt_late", "switch_time", "wide_box", "wide_level", "gas", "wall_level"}},
         {"gas", {"gamma_air", "R_air", "gamma_gas", "R_gas", "b_gas", "p_ambient", "T_ambient", "Y_ambient"}},
         {"bc", {"lo", "hi"}},
@@ -191,7 +191,6 @@ Solver::Solver ()
         pp.query("checkpoint_wall_s", m_chk_wall);
         pp.query("restart", m_restart);
         pp.query("debug_cells", m_debug);
-        pp.query("trial", m_trial);
         std::string lim = "vanleer", scheme = "hancock", flux = "hybrid";
         pp.query("flux", flux);
         m_flux = choice("run.flux", flux, {"hybrid", "hllc", "hll"});
@@ -1227,7 +1226,7 @@ void Solver::update (int lev, Real dt)
     }
     L.gave = amrex::get<0>(gave.value(give_ops)) > 0;
     const auto total = counts.value(ops);
-    if (m_debug && amrex::get<0>(total) && m_dumps < 40) { list_floored(lev, false); }
+    if (m_debug && amrex::get<0>(total) && m_dumps < 12) { list_floored(lev, false); }
     if (amrex::get<1>(total)) { throw std::runtime_error("NaN in the solution" + list_floored(lev, true)); }
     m_fixes += amrex::get<0>(total);
 }
@@ -1236,10 +1235,6 @@ void Solver::update (int lev, Real dt)
 void Solver::hand_over (int lev)
 {
     auto& L = m_lev[lev];
-    if (m_debug && m_step < 4) {
-        amrex::Print() << "give " << lev << " gave " << L.gave << " shares " << L.give.sum(NCONS) << " most " << L.give.max(NCONS) << " mass " << L.give.min(0) << ' ' << L.give.max(0)
-                       << " lowest here " << L.U.min(0) << (lev < finest_level ? " finer " + std::to_string(m_lev[lev+1].U.min(0)) : "") << "\n";
-    }
     if (!L.gave) { return; }
     auto const& period = geom[lev].periodicity();
     if (lev < finest_level) {
@@ -1259,7 +1254,6 @@ void Solver::hand_over (int lev)
             auto const& v = F.V1[mfi].const_array();
             auto const& u = F.U[mfi].const_array();
             auto const& a = amount[mfi].array();
-            const bool flat = m_trial == 0;
             ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 Real vol = 0, mean[NCONS] = {};
                 for (int n = 0; n < 8; ++n) {
@@ -1267,13 +1261,11 @@ void Solver::hand_over (int lev)
                     vol += v(f) / 8;
                     for (int m = 0; m < NCONS; ++m) { mean[m] += v(f) / 8 * u(f,m); }
                 }
-                // Slivers took a share of this gas. Each small cell gives that share of its own, or a thin one beside dense ones would run empty.
-                const Real taken = flat ? Real(0) : p(i,j,k,NCONS);
+                // Every small cell gives the slivers the same share of its own gas. In equal amounts, a thin cell beside dense ones would run empty.
+                const Real share = p(i,j,k,NCONS);
                 for (int n = 0; n < 8; ++n) {
                     const IntVect f(2*i + (n & 1), 2*j + ((n >> 1) & 1), 2*k + (n >> 2));
-                    for (int m = 0; m < NCONS; ++m) {
-                        a(f,m) = vol > 0 ? v(f) * ((p(i,j,k,m) + taken * mean[m]) / vol - taken * u(f,m)) : Real(0);
-                    }
+                    for (int m = 0; m < NCONS; ++m) { a(f,m) = vol > 0 ? p(i,j,k,m) * v(f) / vol + share * v(f) * (mean[m] / vol - u(f,m)) : Real(0); }
                 }
             });
         }
@@ -1452,37 +1444,7 @@ void Solver::euler_step (Real dt, bool hancock)
         update(lev, dt);
         if (m_turb.on) { react(lev, dt); }
     }
-    auto trace = [&] (char const* when) {
-        if (!m_debug || finest_level < 6) { return; }
-        for (double z : {48.43e-3, 48.93e-3, 49.43e-3}) {
-            IntVect iv;
-            const double x[3] = {7.75e-3, 0.25e-3, z};
-            for (int d = 0; d < 3; ++d) { iv[d] = int(std::floor((x[d] - geom[6].ProbLo(d)) / geom[6].CellSize(d))); }
-            for (MFIter mfi(m_lev[6].U); mfi.isValid(); ++mfi) {
-                if (!mfi.validbox().contains(iv)) { continue; }
-                amrex::Print() << "trace " << when << " step " << m_step << " t " << m_time << " dt " << dt << " z " << z << " V " << m_lev[6].V1[mfi].sum<RunOn::Device>(Box(iv, iv), 0);
-                for (int m = 0; m < 5; ++m) { amrex::Print() << ' ' << m_lev[6].U[mfi].sum<RunOn::Device>(Box(iv, iv), m); }
-                amrex::Print() << "\n";
-            }
-        }
-    };
-    trace("before");
     for (int lev = 0; lev <= finest_level; ++lev) { hand_over(lev); }
-    trace("after");
-    if (m_debug && m_step % 20 == 0) {
-        for (int lev = 4; lev <= finest_level; ++lev) {
-            const IntVect at = m_lev[lev].U.minIndex(0);
-            amrex::Print() << "lowest step " << m_step << " level " << lev << " rho " << m_lev[lev].U.min(0);
-            for (int d = 0; d < 3; ++d) { amrex::Print() << ' ' << (geom[lev].ProbLo(d) + (at[d] + 0.5) * geom[lev].CellSize(d)) * 1e3; }
-            for (MFIter mfi(m_lev[lev].U); mfi.isValid(); ++mfi) {
-                if (mfi.validbox().contains(at)) {
-                    amrex::Print() << " V " << m_lev[lev].V1[mfi].sum<RunOn::Device>(Box(at, at), 0) << " box " << mfi.validbox() << at << " before "
-                                   << m_lev[lev].Q[mfi].sum<RunOn::Device>(Box(at, at), 0);
-                }
-            }
-            amrex::Print() << "\n";
-        }
-    }
     average_down();
 }
 

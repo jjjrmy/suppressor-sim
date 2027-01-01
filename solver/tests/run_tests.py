@@ -39,7 +39,6 @@ def run(name, most_bytes=None, **args):
     defaults = {"amr.max_level": 0, "amr.blocking_factor": 8, "amr.max_grid_size": 32, "amr.v": 0,
                 "run.out": out, "run.diag_int": 20, "run.slice_dt": 1e9, "geometry.coord_sys": 0,
                 "amrex.v": 0}
-    defaults["run.trial"] = os.environ.get("TRIAL", 1)
     if sys.platform == "darwin":
         # macOS goes through all reserved memory each time the GPU gets work, and AMReX reserves 3/8 of the Mac's.
         defaults["amrex.the_arena_init_size"] = 2**28
@@ -214,13 +213,13 @@ def test_closed_box():
 
 
 def test_thin_gas():
-    """Gas at rest around a sphere that a level boundary crosses. Thin gas fills the coarse side and the first row of small cells, dense gas the rest.
-    Slivers share with cells on the other level, which must not take more from a thin cell than it holds: densities stay in the range they began in."""
+    """Gas at rest around a sphere that a level boundary crosses, thin on the coarse side and in the first row of small cells. What slivers take
+    from cells on the other level must not empty the thin ones."""
     edge = 0.01875
     _, d = run("thin_gas", amr__n_cell=[64] * 3, amr__max_level=1, amr__blocking_factor=4, geometry__prob_lo=[-0.1] * 3, geometry__prob_hi=[0.1] * 3,
                geometry__is_periodic=[0, 0, 0], bc__lo=["wall"] * 3, bc__hi=["wall"] * 3, refine__zones="a", refine__a__box=[-1, -1, -1, 1, 0.0125, 1],
                refine__a__level=1, solid__spheres="s", solid__s=[0.001, 0.0007, 0.003, 0.037], init__regions="a",
-               init__a__box=[-1, edge - 0.0015625, -1, 1, 1, 1], init__a__p=101325, init__a__T=6000, run__stop_time=1, run__max_step=100, run__diag_int=1, run__debug_cells=1)
+               init__a__box=[-1, edge - 0.0015625, -1, 1, 1, 1], init__a__p=101325, init__a__T=6000, run__stop_time=1, run__max_step=100, run__diag_int=1)
     lowest = d["rho_min"].min() / d["rho_min"][0]
     check("Thin gas beside dense gas at a level boundary keeps its density", d["fixes"][-1] == 0 and lowest > 0.999,
           "lowest density over the lowest at the start %.4f, %d cells repaired" % (lowest, d["fixes"][-1]))

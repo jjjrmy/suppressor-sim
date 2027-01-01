@@ -71,7 +71,7 @@ public:
 
     struct Level {
         amrex::MultiFab U, Q, V0, V1, N, rate;
-        // What slivers beside another level hand to the cells there, and whether any did in this step.
+        // What slivers beside another level hand to the cells there, last the share of each cell they took, and whether any did in this step.
         amrex::MultiFab give;
         // V1 as the level that owns each cell measures it; the levels' own figures differ in tight corners.
         amrex::MultiFab far;
@@ -205,7 +205,7 @@ public:
     // Wall seconds between checkpoints; run.restart continues from the one in run.out.
     amrex::Real m_chk_wall = 600;
     bool m_restart = false, m_debug = false;
-    int m_dumps = 0, m_trial = 1;
+    int m_dumps = 0;
     // The bullet base position that releases the until_exit zones.
     amrex::Real m_drop_z = 1e30;
     bool m_dropped = false;
