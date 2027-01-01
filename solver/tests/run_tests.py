@@ -293,19 +293,19 @@ def test_nan():
         said = re.search(r"^ssim_solver: NaN in the solution at (\S+) ms, step (\d+), x (\S+) y (\S+) z (\S+) mm, level (\d) \((\S+) mm cells\), in( \w+)+$", log, re.M)
         return log, said, [float(v) for v in said.groups()[:-1]] if said else None
 
-    # Gas at 0 K is infinitely dense.
-    log, said, at = told("nan_place", init__a__p=1e5, init__a__T=0)
+    # Gas at 0 K is infinitely dense. The air is below p_min, so the floored cells use up the list of run.debug_cells first.
+    log, said, at = told("nan_place", init__a__p=1e5, init__a__T=0, run__debug_cells=1, run__p_min=2e5)
     near = bool(at) and abs(at[2]) < 4 and abs(at[3]) < 4 and abs(at[4] - 40) < 4 and at[5:] == [1, 0.75]
-    check("A NaN is reported with its place", near, said[0] if said else log[-300:])
-    hot = dict(init__a__p=3e6, init__a__T=900, init__a__Y=1, run__debug_cells=1)
+    cells, floored = (len(re.findall(f"^{what}: ", log, re.M)) for what in ("NaN cell", "floored"))
+    check("A NaN is reported with its place, and its cells after many floored ones", near and 0 < cells <= 4 and floored == 12,
+          "%d cells, %d floored, %s" % (cells, floored, said[0] if said else log[-300:]))
+    hot = dict(init__a__p=3e6, init__a__T=900, init__a__Y=1)
     out, _ = run("nan_late", **args, **hot, run__max_step=3)
     head = (out / "checkpoint/header").read_bytes()
-    # Propellant gas with this gamma has no finite energy. The cells it floors first use up the list of run.debug_cells.
-    log, said, at = told("nan_late", **hot, run__restart=1, gas__gamma_gas=1, run__checkpoint_wall_s=1e9)
+    # No gas has this gamma, so the first step after the restart fails.
+    log, said, at = told("nan_late", **hot, run__restart=1, gas__gamma_gas=1, run__checkpoint_wall_s=1e-9)
     kept = (out / "checkpoint/header").read_bytes() == head
-    cells = log.count("\nNaN cell: ")
-    check("Its cells are listed after many floored ones, and the last checkpoint stays", bool(at) and at[1] >= 3 and 0 < cells <= 4 and log.count("\nfloored: ") >= 12 and kept,
-          "%d cells, %d floored, %s" % (cells, log.count("\nfloored: "), said[0] if said else log[-300:]))
+    check("The last checkpoint stays", bool(at) and at[1] == 3 and kept, said[0] if said else log[-300:])
 
 
 def table(path):
