@@ -95,7 +95,7 @@ The history is a folder of `.gcsim` files on this machine: `~/SilentLab/runs`, o
 Until step 3 the run stays on Modal and can be downloaded again. `ssim runs pull` brings only the `.gcsim`. Use `ssim fetch` first if you want the raw output too.
 
 - **States:** `queued`, `running`, `packing`, `ready`, `waiting` (needs a bare run), `unpacked` (couldn't be packed, with the reason), `stopped` (hit `--max-hours`, can be resumed), `failed`, `cancelled`. Each unconfirmed run is one small file in `_pending/` on the volume.
-- **Failed and cancelled runs** are deleted once `ssim runs` has listed them with the reason. `waiting`, `unpacked` and `stopped` runs stay until you discard them.
+- **Failed and cancelled runs** are deleted once `ssim runs` has listed them with the reason. If the solver itself gave up after its first checkpoint, a copy of that checkpoint stays in `_failed/<run id>` on the volume, with the case, the log and the CSVs. Only the newest failed run has one. `ssim runs` lists it and deletes it after 14 days, and `ssim runs discard <id>` deletes it at once. `waiting`, `unpacked` and `stopped` runs stay until you discard them.
 - **Bare runs stay cached on Modal**, because later can runs are paired with them. They are shared inputs, not results.
 - **Runs without a `run_id`** in `run.json`, from before this, are never deleted automatically.
 

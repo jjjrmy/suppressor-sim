@@ -428,12 +428,14 @@ def _settle() -> None:
 
 def _runs(args) -> int:
     from ssim.cloud import history
+    from ssim.cloud.failed import FOLDER
+    from ssim.cloud.remote import VOLUME_NAME
 
     _settle()
     waiting = [r | _live(r) for r in history.confirm_local(history.pending())]
-    done = history.finished()
+    done, saves = history.finished(), history.kept()
     if args.json:
-        print(json.dumps({"pending": waiting, "finished": done}, indent=2))
+        print(json.dumps({"pending": waiting, "finished": done, "failed": list(saves.values())}, indent=2))
         return 0
     print("On Modal" if waiting else "Nothing pending on Modal")
     for r in waiting:
@@ -442,6 +444,9 @@ def _runs(args) -> int:
         print(f"  {r['run_id']}  {r['name']:30} {STATES.get(r['state'], r['state']):18} {at:18} {spent}  {r.get('reason') or ''}".rstrip())
         if r["state"] == "ready":
             print(f"            ssim runs pull {r['run_id']}")
+    for s in saves.values():
+        print(f"Last save of a failed run, on Modal until {s['until'][:10]}\n  {s['run_id']}  {s['name']:30} {s['reason']}\n"
+              f"            modal volume get {VOLUME_NAME} {FOLDER}/{s['run_id']}\n            ssim runs discard {s['run_id']}")
     print(f"Finished, in {history.folder()}")
     for e in done:
         print(f"  {e['id']}  {e['name']:30} {e['front_dB']:>8} exit {e['side_dB']:>8} side  push {e['push']}  "
@@ -492,10 +497,21 @@ def _confirm(args) -> int:
 def _discard(args) -> int:
     from ssim.cloud import history
 
-    record = history.find(args.id)
+    save = next((s for s in history.kept().values() if args.id in (s["run_id"], s["name"])), None)
+    try:
+        record = history.find(args.id)
+    except ValueError:
+        # A failed run is gone once it was listed, but for its last save.
+        if not save:
+            raise
+        history.drop(save["run_id"])
+        print(f"{save['name']}: last save deleted from Modal")
+        return 0
     if (record | _live(record))["state"] in ("queued", "running", "packing"):
         raise ValueError(f"{record['name']} is still running. Stop it first with: ssim runs cancel {record['run_id']}")
     history.clear(record)
+    if save:
+        history.drop(save["run_id"])
     print(f"{record['name']}: deleted from Modal")
     return 0
 

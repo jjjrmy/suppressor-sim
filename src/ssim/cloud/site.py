@@ -278,9 +278,11 @@ def resume(run_id: str, hours: float, launch) -> dict:
 # --- watching and ending ----------------------------------------------------------------------------------------------
 
 def give_up(run: dict, reason: str) -> dict:
-    """Note why a run was ended. One with a checkpoint only stops, because everything a failed run has is deleted."""
-    out = remote.VOLUME / run["name"] / "out"
-    kept = any((out / folder / "header").exists() for folder in ("checkpoint", "checkpoint.old"))
+    """Note why a run was ended. One with a checkpoint only stops, because what a failed run has is deleted. One the solver gave up on has failed."""
+    folder = remote.VOLUME / run["name"]
+    told = folder / remote.RESULTS
+    lost = told.exists() and json.loads(told.read_text())["status"] == "failed"
+    kept = not lost and any((folder / "out" / name / "header").exists() for name in ("checkpoint", "checkpoint.old"))
     return put(run, state="stopped" if kept else "failed", reason=reason)
 
 

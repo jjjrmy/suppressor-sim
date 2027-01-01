@@ -330,6 +330,7 @@ def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=No
         Route(f"{kept}/file", guarded(results)), Route(f"{kept}/can", served(lambda i: library.watched(i, library.CAN), "model/stl")),
         Route(f"{kept}/mount", served(lambda i: library.watched(i, library.MOUNT), "model/stl")),
         Route(f"{kept}/setup", served(lambda i: library.watched(i, library.SETUP), "application/json")),
+        Route(f"{kept}/report", guarded(lambda run_id: answer(library.report(run_id) | {"runner": about.get("runner")}))),
         Route(f"{kept}/live", guarded(frame)), Route(f"{kept}/live/{{n:int}}", guarded(frame)),
         Route(f"{kept}/cancel", guarded(saved(stopped)), methods=["POST"]), Route(f"{kept}/resume", guarded(saved(resumed), True), methods=["POST"]),
         Route(f"{kept}/readings", guarded(saved(library.read), True), methods=["POST"]), Route(kept, guarded(saved(library.remove)), methods=["DELETE"]),

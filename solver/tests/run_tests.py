@@ -4,6 +4,7 @@ SSIM_SOLVER picks another binary than build/ssim_solver, and SSIM_SINGLE=1 says 
 """
 import csv
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -288,6 +289,36 @@ def test_restart():
     a, b = ((o / "probes.csv").read_bytes() == (whole / "probes.csv").read_bytes() for o in (parts, whole))
     same = a and b and last_slice(parts).read_bytes() == last_slice(whole).read_bytes()
     check("Restart reproduces an unbroken run exactly", same, "%d steps, stopped at 60, %d slices before the stop" % (d["step"][-1], len(keep)))
+
+
+def test_nan():
+    """A run whose numbers are lost says where, and its last checkpoint stays."""
+    args = dict(amr__n_cell=[16, 16, 48], amr__max_level=1, geometry__prob_lo=[-0.012, -0.012, 0], geometry__prob_hi=[0.012, 0.012, 0.072],
+                geometry__is_periodic=[0, 0, 0], refine__zones="z", refine__z__box=[-0.006, -0.006, 0.03, 0.006, 0.006, 0.05], refine__z__level=1,
+                init__regions="a", init__a__sphere=[0, 0, 0.04, 0.002], run__stop_time=5e-5)
+
+    def told(name, **more):
+        try:
+            run(name, **args, **more)
+        except RuntimeError:
+            pass
+        log = (OUT / name / "log.txt").read_text()
+        said = re.search(r"^ssim_solver: NaN in the solution at (\S+) ms, step (\d+), x (\S+) y (\S+) z (\S+) mm, level (\d) \((\S+) mm cells\), in( \w+)+$", log, re.M)
+        return log, said, [float(v) for v in said.groups()[:-1]] if said else None
+
+    # Gas at 0 K is infinitely dense. The air is below p_min, so the floored cells use up the list of run.debug_cells first.
+    log, said, at = told("nan_place", init__a__p=1e5, init__a__T=0, run__debug_cells=1, run__p_min=2e5)
+    near = bool(at) and abs(at[2]) < 4 and abs(at[3]) < 4 and abs(at[4] - 40) < 4 and at[5:] == [1, 0.75]
+    cells, floored = (len(re.findall(f"^{what}: ", log, re.M)) for what in ("NaN cell", "floored"))
+    check("A NaN is reported with its place, and its cells after many floored ones", near and 0 < cells <= 4 and floored == 12,
+          "%d cells, %d floored, %s" % (cells, floored, said[0] if said else log[-300:]))
+    hot = dict(init__a__p=3e6, init__a__T=900, init__a__Y=1)
+    out, _ = run("nan_late", **args, **hot, run__max_step=3)
+    head = (out / "checkpoint/header").read_bytes()
+    # No gas has this gamma, so the first step after the restart fails.
+    log, said, at = told("nan_late", **hot, run__restart=1, gas__gamma_gas=1, run__checkpoint_wall_s=1e-9)
+    kept = (out / "checkpoint/header").read_bytes() == head
+    check("The last checkpoint stays", bool(at) and at[1] == 3 and kept, said[0] if said else log[-300:])
 
 
 def table(path):

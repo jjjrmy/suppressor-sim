@@ -130,7 +130,8 @@ public:
     void deposit (int lev, amrex::MultiFab& amount);
     // For run.debug_cells: open cells that found too little volume to merge with, and cells the safety floors changed.
     void list_stranded () const;
-    void list_floored (int lev);
+    // With `lost`, the first cells with a NaN instead, and it returns where the first one is.
+    std::string list_floored (int lev, bool lost);
     amrex::Real compute_dt ();
     void advance (amrex::Real dt);
 

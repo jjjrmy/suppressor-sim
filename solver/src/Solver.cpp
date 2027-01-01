@@ -1213,9 +1213,9 @@ void Solver::update (int lev, Real dt)
                 const Real ke = Real(0.5) * (U(i,j,k,UMX)*U(i,j,k,UMX) + U(i,j,k,UMY)*U(i,j,k,UMY) + U(i,j,k,UMZ)*U(i,j,k,UMZ)) / rho;
                 const Real Y = U(i,j,k,UY) / rho;
                 if (rho > rmin && eos.pressure(rho, U(i,j,k,UE) - ke - U(i,j,k,UK), Y) > pmin) { return {0, 0}; }
-                if (amrex::isnan(rho) || amrex::isnan(U(i,j,k,UE))) { return {0, 1}; }
                 Real u[NCONS], q[NPRIM];
                 for (int m = 0; m < NCONS; ++m) { u[m] = U(i,j,k,m); }
+                if (is_lost(u)) { return {0, 1}; }
                 cons_to_prim(u, q, eos, rmin, pmin);
                 prim_to_cons(q, u, eos);
                 for (int m = 0; m < NCONS; ++m) { U(i,j,k,m) = u[m]; }
@@ -1225,8 +1225,8 @@ void Solver::update (int lev, Real dt)
     }
     L.gave = amrex::get<0>(gave.value(give_ops)) > 0;
     const auto total = counts.value(ops);
-    if (m_debug && (amrex::get<0>(total) || amrex::get<1>(total)) && m_dumps < 12) { list_floored(lev); }
-    if (amrex::get<1>(total)) { amrex::Abort("NaN in the solution"); }
+    if (m_debug && amrex::get<0>(total) && m_dumps < 12) { list_floored(lev, false); }
+    if (amrex::get<1>(total)) { throw std::runtime_error("NaN in the solution" + list_floored(lev, true)); }
     m_fixes += amrex::get<0>(total);
 }
 

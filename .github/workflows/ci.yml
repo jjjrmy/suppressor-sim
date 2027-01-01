@@ -65,8 +65,8 @@ jobs:
       - run: cmake -S solver -B solver/build
       - run: cmake --build solver/build -j 4
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      # sod takes seconds; the other solver tests are meant for a rented GPU.
-      - run: uv run --locked python solver/tests/run_tests.py sod needles
+      # These take seconds; the other solver tests are meant for a rented GPU.
+      - run: uv run --locked python solver/tests/run_tests.py sod needles nan
 
   solver-windows:
     # The newest one with Visual Studio 2022, which the app asks for.

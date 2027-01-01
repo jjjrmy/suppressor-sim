@@ -194,7 +194,10 @@ def solve(folder: Path, solver: Path, hours: float | None, settings: list[str]) 
         return 0
     if status == "failed":
         print(f"The solver said: {remote.reason(text)}\nIts log: {out / 'log.txt'}")
-    if can_go_on(folder):
+        if can_go_on(folder):
+            print(f"Its last save: {out / 'checkpoint'}")
+    # The same solver would end the same way again.
+    if can_go_on(folder) and "NaN in the solution" not in text:
         print(f"Go on with it: ssim run --local {solver} --resume {name}")
     return 130 if code is None else 1
 

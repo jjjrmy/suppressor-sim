@@ -96,3 +96,11 @@ def test_only_a_mac_gpu_starts_with_little_memory(tmp_path, monkeypatch, system,
     monkeypatch.setattr(local.platform, "system", lambda: system)
     (tmp_path / "CMakeCache.txt").write_text(f"AMReX_GPU_BACKEND:STRING={built}\n")
     assert bool(local.memory(tmp_path / "ssim_solver")) == asked
+
+
+def test_a_lost_solution_keeps_its_last_save_but_is_not_offered_again(here, tmp_path, capsys):
+    here.write_text("#!/bin/sh\nmkdir -p out/checkpoint; echo 1 > out/checkpoint/header\necho 'ssim_solver: NaN in the solution at 1 ms'\nexit 1\n")
+    assert run(here, "can") == 1
+    said = capsys.readouterr().out
+    assert "NaN in the solution at 1 ms" in said and "Its last save" in said and "--resume can" not in said.split("The solver said")[1]
+    assert (tmp_path / "runs/can/out/checkpoint/header").exists()
