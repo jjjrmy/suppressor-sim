@@ -70,6 +70,8 @@ For blast figures, refine the outside air as well: `--base 0.024 --jet-level 5 -
 
 A checkpoint is written to `<run.out>/checkpoint` every 10 minutes (`run.checkpoint_wall_s`) and when a run stops early. Add `run.restart=1` to continue from it; the result is identical to an unbroken run. A finished run deletes its checkpoint. The last whole checkpoint stays until a new one is complete, so a crash or a full disk can't cost both. A checkpoint from a solver version with fewer values per cell is refused. A file that can't be written stops the run.
 
+If the numbers blow up, the run stops with `NaN in the solution` and the time, the step, the place in mm, the level and its cell size, and which values were lost: `rho` density, `mx my mz` momentum, `E` energy, `Y` share of propellant gas, `k eps` turbulence, `air` share of outside air. The log lists the first few such cells and their neighbours just before. The last checkpoint stays.
+
 Results go to the folder in `run.out`:
 
 | File | Content |

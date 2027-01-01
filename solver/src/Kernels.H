@@ -45,6 +45,15 @@ void prim_to_cons (amrex::Real const* q, amrex::Real* U, Eos const& eos) noexcep
     U[UA] = q[QRHO] * q[QA];
 }
 
+// Whether a cell is beyond repair: the floors turn each of these NaNs into a NaN energy. Friction sets eps anew and nothing depends on the
+// share of outside air, so a run can outlive a NaN in those.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool is_lost (amrex::Real const* U) noexcept
+{
+    for (int m = URHO; m <= UK; ++m) { if (amrex::isnan(U[m])) { return true; } }
+    return false;
+}
+
 // HLLC with Einfeldt wave speeds, so the star states stay positive.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void hllc (amrex::Real const* l, amrex::Real const* r, int d, amrex::Real* F, Eos const& eos) noexcept

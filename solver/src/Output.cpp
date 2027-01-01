@@ -391,8 +391,12 @@ void Solver::list_stranded () const
     }
 }
 
-void Solver::list_floored (int lev)
+std::string Solver::list_floored (int lev, bool lost)
 {
+    const int most = lost ? 4 : 12;
+    int found = 0;
+    int& shown = lost ? found : m_dumps;
+    std::ostringstream first;
     auto const& L = m_lev[lev];
     auto const U = to_host<FArrayBox>(L.U, NCONS, 1);
     auto const Q = to_host<FArrayBox>(L.Q, NCONS, 1);
@@ -407,14 +411,21 @@ void Solver::list_floored (int lev)
         const Box bx = mfi.validbox();
         amrex::LoopOnCpu(bx, [&] (int i, int j, int k) {
             const IntVect iv(i, j, k);
-            if (!mask[mfi](iv) || v1[mfi](iv) <= 0 || m_dumps >= 12) { return; }
+            if (!mask[mfi](iv) || v1[mfi](iv) <= 0 || shown >= most) { return; }
             Real c[NCONS], p[NPRIM];
             for (int m = 0; m < NCONS; ++m) { c[m] = u(i,j,k,m); }
+            if (is_lost(c) != lost) { return; }
             cons_to_prim(c, p, m_eos, m_rho_min, m_p_min);
-            const bool fine = c[URHO] > 1.001 * m_rho_min && p[QP] > 1.001 * m_p_min && !amrex::isnan(c[UE]);
-            if (fine) { return; }
-            ++m_dumps;
-            amrex::Print() << "floored: step " << m_step << " t " << m_time << " bullet " << (m_bullet.active ? m_bullet.base(m_time) : 0.0)
+            if (!lost && c[URHO] > 1.001 * m_rho_min && p[QP] > 1.001 * m_p_min) { return; }
+            if (lost && shown == 0) {
+                char const* names[NCONS] = {"rho", "mx", "my", "mz", "E", "Y", "k", "eps", "air"};
+                auto at = [&] (int d) { return (geom[lev].ProbLo(d) + (iv[d] + 0.5) * geom[lev].CellSize(d)) * 1e3; };
+                first << " at " << m_time * 1e3 << " ms, step " << m_step << ", x " << at(0) << " y " << at(1) << " z " << at(2)
+                      << " mm, level " << lev << " (" << geom[lev].CellSize(0) * 1e3 << " mm cells), in";
+                for (int m = 0; m < NCONS; ++m) { if (amrex::isnan(c[m])) { first << ' ' << names[m]; } }
+            }
+            ++shown;
+            amrex::Print() << (lost ? "NaN cell" : "floored") << ": step " << m_step << " t " << m_time << " bullet " << (m_bullet.active ? m_bullet.base(m_time) : 0.0)
                            << " level " << lev << " box " << bx << " cell " << iv << " at";
             for (int d = 0; d < 3; ++d) { amrex::Print() << ' ' << (geom[lev].ProbLo(d) + (iv[d] + 0.5) * geom[lev].CellSize(d)) * 1e3; }
             amrex::Print() << " mm\n";
@@ -430,4 +441,5 @@ void Solver::list_floored (int lev)
             }
         });
     }
+    return first.str();
 }
