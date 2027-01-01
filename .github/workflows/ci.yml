@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, nan-report]
 
 permissions:
   contents: read
@@ -97,3 +97,26 @@ jobs:
           else
             echo "::notice::No Metal device on this runner: compiled only."
           fi
+
+  try-same:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: git worktree add ../before origin/main
+      - run: cmake -S solver -B solver/build && cmake --build solver/build -j 4
+      - run: cmake -S ../before/solver -B ../before/solver/build && cmake --build ../before/solver/build -j 4
+      - run: uv run --locked python solver/tests/run_tests.py sod vacuum needles restart records drop_zones free_restart gap_friction
+      - run: SSIM_SOLVER=../before/solver/build/ssim_solver uv run --locked python ../before/solver/tests/run_tests.py sod vacuum needles restart records drop_zones free_restart gap_friction
+      - run: diff -rq -x log.txt solver/runs/tests ../before/solver/runs/tests && find solver/runs/tests -type f | wc -l
+
+  try-cuda:
+    runs-on: ubuntu-latest
+    container: nvidia/cuda:12.9.1-devel-ubuntu24.04
+    steps:
+      - run: apt-get update && apt-get install -y git cmake g++
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cmake -S solver -B solver/build-cuda -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHITECTURES=80
+      - run: cmake --build solver/build-cuda -j 4
