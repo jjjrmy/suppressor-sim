@@ -512,7 +512,7 @@ void Solver::MakeNewLevelFromScratch (int lev, Real, BoxArray const& ba, Distrib
     auto& L = m_lev[lev];
     L.U.define(ba, dm, NCONS, 2);
     L.Q.define(ba, dm, NCONS, 3);
-    L.give.define(ba, dm, NCONS, 1);
+    L.give.define(ba, dm, NCONS + 1, 1);
     L.give.setVal(0);
     L.beyond.define(ba, dm, 1, 4);
     L.beyond.setVal(0);
@@ -1178,6 +1178,7 @@ void Solver::update (int lev, Real dt)
                     if (there <= 0 || !bx.contains(iv)) { return {0}; }
                     for (int q = 0; q < 6; ++q) {
                         if (!partner(q, o)) { continue; }
+                        HostDevice::Atomic::Add(&give(o,NCONS), Real(1) / 6);
                         for (int m = 0; m < NCONS; ++m) {
                             HostDevice::Atomic::Add(&give(o,m), beyond(o) / 6 / there * (sum[m] - vol * h(i,j,k,m)));
                         }
@@ -1238,11 +1239,11 @@ void Solver::hand_over (int lev)
     auto const& period = geom[lev].periodicity();
     if (lev < finest_level) {
         auto& F = m_lev[lev+1];
-        MultiFab sum(boxArray(lev), DistributionMap(lev), NCONS, 0);
+        MultiFab sum(boxArray(lev), DistributionMap(lev), NCONS + 1, 0);
         sum.setVal(0);
-        sum.ParallelAdd(L.give, 0, 0, NCONS, IntVect(1), IntVect(0), period);
-        MultiFab part(amrex::coarsen(F.U.boxArray(), refRatio(lev)), F.U.DistributionMap(), NCONS, 0);
-        part.ParallelCopy(sum, 0, 0, NCONS);
+        sum.ParallelAdd(L.give, 0, 0, NCONS + 1, IntVect(1), IntVect(0), period);
+        MultiFab part(amrex::coarsen(F.U.boxArray(), refRatio(lev)), F.U.DistributionMap(), NCONS + 1, 0);
+        part.ParallelCopy(sum, 0, 0, NCONS + 1);
         MultiFab amount(F.U.boxArray(), F.U.DistributionMap(), NCONS, 1);
         amount.setVal(0);
 #ifdef AMREX_USE_OMP
@@ -1251,13 +1252,20 @@ void Solver::hand_over (int lev)
         for (MFIter mfi(part); mfi.isValid(); ++mfi) {
             auto const& p = part[mfi].const_array();
             auto const& v = F.V1[mfi].const_array();
+            auto const& u = F.U[mfi].const_array();
             auto const& a = amount[mfi].array();
             ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                Real vol = 0;
-                for (int n = 0; n < 8; ++n) { vol += v(2*i + (n & 1), 2*j + ((n >> 1) & 1), 2*k + (n >> 2)) / 8; }
+                Real vol = 0, mean[NCONS] = {};
                 for (int n = 0; n < 8; ++n) {
                     const IntVect f(2*i + (n & 1), 2*j + ((n >> 1) & 1), 2*k + (n >> 2));
-                    for (int m = 0; m < NCONS; ++m) { a(f,m) = vol > 0 ? p(i,j,k,m) * v(f) / vol : Real(0); }
+                    vol += v(f) / 8;
+                    for (int m = 0; m < NCONS; ++m) { mean[m] += v(f) / 8 * u(f,m); }
+                }
+                // Every small cell gives the slivers the same share of its own gas. In equal amounts, a thin cell beside dense ones would run empty.
+                const Real share = p(i,j,k,NCONS);
+                for (int n = 0; n < 8; ++n) {
+                    const IntVect f(2*i + (n & 1), 2*j + ((n >> 1) & 1), 2*k + (n >> 2));
+                    for (int m = 0; m < NCONS; ++m) { a(f,m) = vol > 0 ? p(i,j,k,m) * v(f) / vol + share * v(f) * (mean[m] / vol - u(f,m)) : Real(0); }
                 }
             });
         }

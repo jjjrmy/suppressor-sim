@@ -73,7 +73,7 @@ public:
 
     struct Level {
         amrex::MultiFab U, Q, V0, V1, N, rate;
-        // What slivers beside another level hand to the cells there, and whether any did in this step.
+        // What slivers beside another level hand to the cells there, last the share of each cell they took, and whether any did in this step.
         amrex::MultiFab give;
         // V1 as the level that owns each cell measures it; the levels' own figures differ in tight corners.
         // Not `far`, which Windows' headers define as a macro.

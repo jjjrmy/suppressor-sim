@@ -15,6 +15,7 @@ A few checks needed a whole suppressor. **Those designs aren't published, so you
 | Vacuum Riemann problem, L1 at 200 / 400 cells | 0.0126 / 0.0087, safety floors never used |
 | Blast around a sphere | exactly symmetric, peaks converge |
 | Closed box, cut cells, 3 levels | mass drift 2e-13, energy 2e-14 |
+| Thin gas beside dense gas where slivers meet a level boundary | the lowest density stays at its first value, safety floors never used |
 | Piston in a closed tube | worst mass error 5e-13 on any grid |
 | Piston shock against the exact solution, finest grid | pressure 0.01% ahead, 0.03% behind; shock speed 0.5% |
 | Loose piston driven from rest to 146 m/s against the exact waves, 8 / 16 / 32 cells | speed -0.18% / -0.89% / -0.10%; the gas's lost energy is within 0.6% / 0.3% / 0.2% of the piston's gain |

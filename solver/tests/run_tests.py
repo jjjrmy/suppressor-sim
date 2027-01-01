@@ -218,6 +218,19 @@ def test_closed_box():
           "relative drift: mass %.1e, energy %.1e" % (m, e))
 
 
+def test_thin_gas():
+    """Gas at rest around a sphere that a level boundary crosses, thin on the coarse side and in the first row of small cells. What slivers take
+    from cells on the other level must not empty the thin ones."""
+    edge = 0.01875
+    _, d = run("thin_gas", amr__n_cell=[64] * 3, amr__max_level=1, amr__blocking_factor=4, geometry__prob_lo=[-0.1] * 3, geometry__prob_hi=[0.1] * 3,
+               geometry__is_periodic=[0, 0, 0], bc__lo=["wall"] * 3, bc__hi=["wall"] * 3, refine__zones="a", refine__a__box=[-1, -1, -1, 1, 0.0125, 1],
+               refine__a__level=1, solid__spheres="s", solid__s=[0.001, 0.0007, 0.003, 0.037], init__regions="a",
+               init__a__box=[-1, edge - 0.0015625, -1, 1, 1, 1], init__a__p=101325, init__a__T=6000, run__stop_time=1, run__max_step=100, run__diag_int=1)
+    lowest = d["rho_min"].min() / d["rho_min"][0]
+    check("Thin gas beside dense gas at a level boundary keeps its density", d["fixes"][-1] == 0 and lowest > 0.999,
+          "lowest density over the lowest at the start %.4f, %d cells repaired" % (lowest, d["fixes"][-1]))
+
+
 def tube_stl(path, needles=None, sides=96):
     """A tube in m. `needles` splits its upright edges with triangles that have no area seen from above ("upright"), or are one float off that ("nearly")."""
     f, tris = np.float32, []

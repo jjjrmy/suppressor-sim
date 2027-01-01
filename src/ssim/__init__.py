@@ -11,7 +11,8 @@ except PackageNotFoundError:  # copied into a container without being installed
 # or how a figure is worked out. Every run keeps it, so a viewer can tell when a file is out of date.
 # 1: before December 27, 2026. 2: the load's chamber and right starting gas, exact wall pressure for propellant gas.
 # 3: strong shocks along the grid no longer break up into fingers.
-SOLVER_VERSION = 3
+# 4: where small cells meet larger ones beside a wall, a nearly empty cell is no longer drained.
+SOLVER_VERSION = 4
 
 
 def solver_version(info: dict) -> int:

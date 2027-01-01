@@ -2,5 +2,5 @@
   "contract": 1,
   "format": "ssim/1",
   "extension": ".gcsim",
-  "solver_version": 3
+  "solver_version": 4
 }
