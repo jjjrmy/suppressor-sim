@@ -1469,6 +1469,20 @@ void Solver::euler_step (Real dt, bool hancock)
     trace("before");
     for (int lev = 0; lev <= finest_level; ++lev) { hand_over(lev); }
     trace("after");
+    if (m_debug && m_step % 20 == 0) {
+        for (int lev = 4; lev <= finest_level; ++lev) {
+            const IntVect at = m_lev[lev].U.minIndex(0);
+            amrex::Print() << "lowest step " << m_step << " level " << lev << " rho " << m_lev[lev].U.min(0);
+            for (int d = 0; d < 3; ++d) { amrex::Print() << ' ' << (geom[lev].ProbLo(d) + (at[d] + 0.5) * geom[lev].CellSize(d)) * 1e3; }
+            for (MFIter mfi(m_lev[lev].U); mfi.isValid(); ++mfi) {
+                if (mfi.validbox().contains(at)) {
+                    amrex::Print() << " V " << m_lev[lev].V1[mfi].sum<RunOn::Device>(Box(at, at), 0) << " box " << mfi.validbox() << at << " before "
+                                   << m_lev[lev].Q[mfi].sum<RunOn::Device>(Box(at, at), 0);
+                }
+            }
+            amrex::Print() << "\n";
+        }
+    }
     average_down();
 }
 
