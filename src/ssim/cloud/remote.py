@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import traceback
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,6 +34,9 @@ RESULT = "result.ssim"
 PART = ".part"
 # One small file per run that isn't confirmed on the user's machine yet.
 PENDING = "_pending"
+# One small file per call that was told to stop, named after it.
+STOPPED = "_stopped"
+CANCELLED = {"status": "cancelled", "wall_s": 0, "cell_steps_per_s": None, "device": "", "tail": ""}
 AT = re.compile(r"^step \d+ t (\S+) ms")
 SPEED = re.compile(r"wall (\S+) s, (\S+) cell-steps/s")
 PRECISION = re.compile(r"^precision: (\w+)")
@@ -55,6 +59,12 @@ def _volume():
 
 def _commit() -> None:
     _volume().commit()
+
+
+def stopped() -> bool:
+    """Whether the call this runs in was told to stop. Modal still runs a cancelled one if its container only starts later. Reloads the volume."""
+    _volume().reload()
+    return (VOLUME / STOPPED / str(_call_id())).exists()
 
 
 def _header(folder: Path) -> bytes:
@@ -106,14 +116,26 @@ def recover(out: Path) -> None:
         part.unlink()
 
 
+def read_record(path: Path) -> dict:
+    """A pending record. One written by two machines at once can have the end of an older one behind it."""
+    return json.JSONDecoder().raw_decode(path.read_text())[0]
+
+
+def write_record(path: Path, record: dict) -> None:
+    """In one step, because a run's launcher and its own machine can write its record at the same moment."""
+    path.parent.mkdir(exist_ok=True)
+    fresh = path.with_name(f"{path.name}.{uuid.uuid4().hex}{PART}")
+    fresh.write_text(json.dumps(record))
+    fresh.replace(path)
+
+
 def note(info: dict, **changes) -> None:
     """Update a run's pending record. Runs from before there were ids have none."""
     if "run_id" not in info:
         return
     path = VOLUME / PENDING / f"{info['run_id']}.json"
-    path.parent.mkdir(exist_ok=True)
-    kept = json.loads(path.read_text()) if path.exists() else {k: info.get(k) for k in ("run_id", "name", "gpu", "started")}
-    path.write_text(json.dumps(kept | changes))
+    kept = read_record(path) if path.exists() else {k: info.get(k) for k in ("run_id", "name", "gpu", "started")}
+    write_record(path, kept | changes)
     _commit()
 
 
@@ -176,7 +198,7 @@ def after(case: Path, info: dict) -> None:
     _commit()
     _volume().reload()
     for path in (VOLUME / PENDING).glob("*.json"):
-        record = json.loads(path.read_text())
+        record = read_record(path)
         waiting = VOLUME / record["name"]
         if record["state"] == "waiting" and (waiting / "run.json").exists():
             pack(waiting, json.loads((waiting / "run.json").read_text()))
@@ -198,9 +220,10 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str], solver:
     """Run one case from the volume, resuming from its checkpoint when it has one. `solver` is the commit in use, which only goes on with its own."""
     case, scratch = VOLUME / run_id, SCRATCH / run_id
     saved, out = case / "out", scratch / "out"
-    # A container kept warm from an earlier run doesn't see newer uploads.
-    _volume().reload()
-    (case / STARTED).write_text(str(time.time()))
+    # This comes first: the run may be deleted by now, or be going again in another call. It also shows newer uploads to a warm container.
+    if stopped():
+        return CANCELLED
+    (case / STARTED).write_text(f"{time.time()} {_call_id()}")
     _commit()
     info = json.loads((case / "run.json").read_text()) if (case / "run.json").exists() else {}
     if "run_id" in info:
@@ -213,7 +236,7 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str], solver:
     # Modal may start a run again after an update.
     if solver and solver != info.get("solver_commit") and (_header(saved) or (saved / "checkpoint.old/header").exists()):
         note(info, state="cancelled", reason=UPDATED)
-        return {"status": "cancelled", "wall_s": 0, "cell_steps_per_s": None, "device": "", "tail": ""}
+        return CANCELLED
     note(info, state="running", reason=None, call_id=_call_id())
     shutil.rmtree(scratch, ignore_errors=True)
     shutil.copytree(case, scratch)
@@ -317,8 +340,23 @@ def device() -> str:
     return r.stdout.strip()
 
 
+def check() -> None:
+    """Fails where a run would: imports what `solve` only imports on its way, and looks for the solver."""
+    import ssim.acoustics.run
+    import ssim.cloud.library
+    import ssim.cloud.pairing
+    import ssim.results.pack
+    import ssim.thermal.run  # noqa: F401
+
+    for gpu in (True, False):
+        if not binary(gpu).exists():
+            raise FileNotFoundError(f"{binary(gpu)} is missing")
+
+
 def solver_tests(names: list[str], gpu: bool, run_id: str) -> dict:
     """The solver's own test script, with its outputs kept on the volume for comparing builds."""
+    if stopped():
+        return CANCELLED
     build = REPO / "solver/build"
     build.unlink(missing_ok=True)
     build.symlink_to(binary(gpu).parent)

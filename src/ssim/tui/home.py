@@ -10,7 +10,7 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Static
 
 from ssim import SOLVER_VERSION, __version__
-from ssim.tui import cloud_jobs, jobs
+from ssim.tui import jobs
 from ssim.tui.compute import STATES, Compute
 from ssim.tui.frame import CAN, Can, Logo, Stripe, brand, clock, day, graph, titled
 from ssim.tui.looks import BAD, DIM, GOOD, WAIT, WARM, css
@@ -158,7 +158,7 @@ class Home(Screen):
         """What is ready, in one line for a small window"""
         places = [(device.name if device and backend.id != "cpu" else backend.label.split(",")[0], state) for backend, device, state, _ in self.app.found if device]
         line = Text()
-        for name, state in [*places, *([("Modal", "ready")] if self.app.signed else [])]:
+        for name, state in places:
             said, colour = STATES[state]
             line.append("   " if line else "").append("● ", css(colour)).append(name, "bold").append(f" {said.lower()}", css(colour))
         self.query_one("#here", Static).update(line)
@@ -168,8 +168,6 @@ class Home(Screen):
     @work(thread=True, exclusive=True, group="load")
     def load(self) -> None:
         rows = jobs.listed()
-        names = {row.name for row in rows}
-        rows = [row for row in cloud_jobs.being_sent() if row.name not in names] + rows
         self.app.tell(self._loaded, rows)
         for row in rows:
             try:
@@ -220,18 +218,10 @@ class Home(Screen):
     def _told(self, row: jobs.Listed) -> tuple[Text, Text]:
         """A run's status and what came of it"""
         status, _, more = row.status.partition(", ")
-        job, colour = self.app.job, {"running": WAIT, "on Modal": WAIT, "being started on Modal": WAIT, "done on Modal": WAIT, "failed": BAD, "didn't start on Modal": BAD}.get(status, DIM)
+        job, colour = self.app.job, {"running": WAIT, "on Modal": WAIT, "done on Modal": WAIT, "failed": BAD}.get(status, DIM)
         if status in ("done", "results file"):
             status, colour = "finished", GOOD
             more = self._seen(row).quieter or ("results file" if row.packed else "not packed yet" if row.can else "bare muzzle")
-        elif row.modal and row.run.get("status") == "running":
-            told = self.app.watch.of(row.run)
-            if told.get("ended"):
-                status, more = "ended on Modal", "Enter downloads it"
-            elif told.get("t_ms") is not None and told.get("end_ms"):
-                status, more = f"on Modal, {100 * told['t_ms'] / told['end_ms']:.0f}%", f"~${cloud_jobs.spent_usd(row.run, told):.2f} so far"
-            elif told.get("state") == "queued":
-                more = "waiting for a GPU"
         elif status == "running" and job and not job.over and job.now.folder == row.folder and job.now.t_ms is not None and job.now.end_ms:
             left = jobs.left_s(list(job.now.samples), job.now.end_ms)
             status, more = f"running {100 * job.now.t_ms / job.now.end_ms:.0f}%", f"~{clock(left)} left" if left is not None else ""
@@ -261,10 +251,7 @@ class Home(Screen):
     def _going(self) -> None:
         job = self.app.job
         for at, row in enumerate(self.rows):
-            on_modal = row.modal and row.run.get("status") == "running"
-            if on_modal:
-                self.app.watch.need()
-            if on_modal or (job and row.folder in (job.folder, job.now.folder)):
+            if job and row.folder in (job.folder, job.now.folder):
                 self._say(at, row)
         going = job and not job.over and job.now.t_ms is not None
         self.query_one("#panel").border_subtitle = Content(f"{job.now.folder.name} is going, {job.now.t_ms:.2f} of {job.now.end_ms:g} ms") if going else ""
@@ -289,12 +276,16 @@ class Home(Screen):
         job = self.app.job
         if job and not job.over and row.folder in (job.folder, job.now.folder):
             self.app.show_job()
-        elif row.to_follow or (not row.run and not row.packed):
-            self.app.follow(cloud_jobs.can_of(row))
+        elif row.on_modal:
+            self._say_on_modal(row)
         elif row.packed or any(row.folder.glob("out/slice_*.bin")):
             self.app.push_screen(Viewer(row.packed or row.folder))
         else:
             self.app.notify(f"{row.name} has nothing to show yet", severity="warning")
+
+    def _say_on_modal(self, row: jobs.Listed) -> None:
+        stop = f", or stop it with `uv run ssim stop {row.name}`" if row.run["status"] == "running" else ""
+        self.app.notify(f"{row.name} is on Modal: download it with `uv run ssim fetch {row.name}`{stop}", severity="warning", timeout=12)
 
     def action_new(self) -> None:
         self.app.push_screen(Wizard())
@@ -306,8 +297,8 @@ class Home(Screen):
 
     def action_resume(self) -> None:
         row = self._picked()
-        if row and row.modal and not row.to_follow and cloud_jobs.unfinished(cloud_jobs.can_of(row)):
-            self.app.resume_cloud(cloud_jobs.can_of(row))
+        if row and row.on_modal:
+            self._say_on_modal(row)
         elif row and not row.goes_on:
             self.app.notify(f"{row.name} can't go on here: {row.status}", severity="warning")
         elif row and self.app.can_start(needs_solver=False):
@@ -317,7 +308,9 @@ class Home(Screen):
         row = self._picked()
         if not row or not self.app.can_start(needs_solver=False):
             return
-        if row.packs:
+        if row.on_modal:
+            self._say_on_modal(row)
+        elif row.packs:
             self.app.begin(jobs.Job(row.folder))
         else:
             self.app.notify(f"{row.name} already has a results file" if row.packed else "Pick a can's run that is done", severity="warning")

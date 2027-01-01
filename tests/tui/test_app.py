@@ -234,7 +234,7 @@ def test_home_is_one_press_away(results):
             await pilot.click("#home")
             await wait(lambda: isinstance(app.screen, Home))
         await pilot.press("n")
-        await wait(lambda: getattr(app.screen, "signed", None) is not None)
+        await wait(lambda: hasattr(app.screen, "busy"))
         app.screen.show(1)
         await pilot.click("#home")
         await wait(lambda: isinstance(app.screen, Ask))

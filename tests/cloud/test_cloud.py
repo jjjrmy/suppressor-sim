@@ -130,3 +130,14 @@ def test_restarted_run_gets_only_the_time_left(tmp_path, monkeypatch):
     (tmp_path / "a/run.json").write_text(json.dumps({"run_id": "x", "name": "a", "gpu": "H100", "started": "2026-12-24T12:00:00+00:00"}))
     assert remote.solve("a", False, 3600, [])["status"] == "stopped"
     assert json.loads((tmp_path / remote.PENDING / "x.json").read_text())["state"] == "stopped"
+
+
+def test_a_record_two_machines_wrote_at_once_can_still_be_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote, "VOLUME", tmp_path)
+    monkeypatch.setattr(remote, "_volume", lambda: SimpleNamespace(commit=lambda: None))
+    path = tmp_path / remote.PENDING / "x.json"
+    path.parent.mkdir()
+    path.write_text('{"run_id": "x", "name": "bare-x", "state": "queued"}"fc-123"}')
+    remote.note({"run_id": "x"}, state="running")
+    assert json.loads(path.read_text()) == {"run_id": "x", "name": "bare-x", "state": "running"}
+    assert [f.name for f in path.parent.iterdir()] == ["x.json"]

@@ -1,5 +1,6 @@
 """The Modal app: image, volume and the functions that run in it."""
 
+import contextlib
 import io
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 
 import modal
 
-from ssim.cloud import remote
+from ssim.cloud import guard, remote
 from ssim.cloud.machines import CPU_CORES, GPUS, MEMORY_GIB
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -23,6 +24,8 @@ SOLVER_REF = os.environ.get("SSIM_SOLVER_REF", "HEAD")
 # Leaves room under Modal's 24 h limit for the last checkpoint.
 MAX_HOURS = 23.5
 GRACE_S = remote.GRACE_S
+# How long the solver's image may take to start and show it is whole, before a GPU is rented for it.
+CHECK_S = 300
 
 # Holds the temporary folder until the process ends.
 _keep: list[tempfile.TemporaryDirectory] = []
@@ -79,7 +82,9 @@ def _image() -> modal.Image:
 APP_NAME = f"ssim-{solver_commit()}" if modal.is_local() else "ssim"
 app = modal.App(APP_NAME, image=_image() if modal.is_local() else None)
 volume = modal.Volume.from_name(remote.VOLUME_NAME, create_if_missing=True, version=2)
-_common = {"volumes": {str(remote.VOLUME): volume}, "memory": MEMORY_GIB * 1024, "scaledown_window": 2}
+_common = {"volumes": {str(remote.VOLUME): volume}, "memory": MEMORY_GIB * 1024, "scaledown_window": 2, "startup_timeout": guard.STARTUP_S}
+# Apart from the solver's image, so what breaks that one can't break the watchdog.
+_tiny = modal.Image.debian_slim(python_version="3.12").add_local_python_source("ssim", ignore=["**/__pycache__"]) if modal.is_local() else None
 
 
 @app.function(timeout=3600, **_common)
@@ -90,6 +95,31 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str]) -> dict
 @app.function(timeout=3600, **_common)
 def solver_tests(names: list[str], gpu: bool, run_id: str) -> dict:
     return remote.solver_tests(names, gpu, run_id)
+
+
+@app.function(**_common | {"memory": 1024}, cpu=1, timeout=CHECK_S)
+def check() -> None:
+    if not remote.stopped():
+        remote.check()
+
+
+@app.function(image=_tiny, volumes=_common["volumes"], startup_timeout=guard.STARTUP_S, **guard.TINY)
+def watch(*args) -> None:
+    guard.watch(*args)
+
+
+def _check(watchdog: modal.Function) -> None:
+    """Fails unless the solver's image starts on a cheap machine without a GPU."""
+    call = guard.spawn(APP_NAME, modal.Function.from_name(APP_NAME, "check"), watchdog, (), "", CHECK_S, CHECK_S)
+    try:
+        call.get(timeout=CHECK_S)
+    except BaseException as error:
+        with contextlib.suppress(Exception):
+            guard.stop(call.object_id)
+        if not isinstance(error, Exception):
+            raise
+        why = f"no answer in {CHECK_S // 60} minutes" if isinstance(error, TimeoutError) else f"{type(error).__name__}: {error}"
+        raise ValueError(f"The solver doesn't start on Modal, so no GPU was rented: {why}") from error
 
 
 def launch(name: str, gpu: str, hours: float, *args) -> modal.FunctionCall:
@@ -104,9 +134,14 @@ def launch(name: str, gpu: str, hours: float, *args) -> modal.FunctionCall:
                 if wait is None:
                     raise
                 time.sleep(wait)
+    watchdog, limit = modal.Function.from_name(APP_NAME, "watch"), guard.solve_limit(hours)
+    _check(watchdog)
     function = modal.Function.from_name(APP_NAME, name).with_options(
         gpu=GPUS[gpu], cpu=CPU_CORES[gpu], timeout=min(24 * 3600, int(hours * 3600) + GRACE_S))
-    return function.spawn(*args)
+    if name == "solve":
+        return guard.spawn(APP_NAME, function, watchdog, args, args[0], limit)
+    # The solver's tests don't say when they have started.
+    return guard.spawn(APP_NAME, function, watchdog, args, "", limit, limit)
 
 
 def retire() -> None:

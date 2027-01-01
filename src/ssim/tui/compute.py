@@ -15,18 +15,19 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
-from ssim.cloud import local, machines
-from ssim.tui import cloud_jobs, hardware
+from ssim.cloud import local
+from ssim.tui import hardware
 from ssim.tui.frame import Lines, group, titled
 from ssim.tui.looks import BAD, DIM, GOOD, WAIT, WARM, css
 
 STATES = {"ready": ("Ready", GOOD), "old": ("Build again", WAIT), "none": ("Not built", WAIT), "absent": ("Not here", DIM)}
-SIGNED = {None: ("Looking…", DIM), True: ("Ready", GOOD), False: ("Not signed in", WAIT)}
+BENCH = "https://guncadbench.com/simulate"
+BENCH_SAYS = "Runs cans on a cloud GPU, which is much faster, and shows the results in your browser."
 
 
 @dataclass
 class Task:
-    """A build or a sign-in. It belongs to the app, so it goes on when the screen changes."""
+    """A build. It belongs to the app, so it goes on when the screen changes."""
     place: str
     stop: local.Stop = field(default_factory=local.Stop)
     lines: deque = field(default_factory=lambda: deque(maxlen=500))
@@ -34,21 +35,21 @@ class Task:
     over: bool = False
     good: bool = False
 
-    def start(self, backend: hardware.Backend | None) -> None:
+    def start(self, backend: hardware.Backend) -> None:
         threading.Thread(target=self._run, args=(backend,), name="set up", daemon=True).start()
 
     def tell(self, line: str) -> None:
         self.lines.append(line)
         self.count += 1
 
-    def _run(self, backend: hardware.Backend | None) -> None:
+    def _run(self, backend: hardware.Backend) -> None:
         why = ""
         try:
-            self.good = hardware.build(backend, backend.detect(), self.tell, self.stop) if backend else hardware.run(cloud_jobs.SIGN, self.tell, self.stop)
+            self.good = hardware.build(backend, backend.detect(), self.tell, self.stop)
         except OSError as error:
             why = f" {error}"
         if not self.good:
-            self.tell("Stopped" if self.stop.asked else ("The build failed." if backend else "Signing in didn't work.") + why)
+            self.tell("Stopped" if self.stop.asked else "The build failed." + why)
         self.over = True
 
 
@@ -84,14 +85,12 @@ class Compute(VerticalScroll, can_focus=False):
     def look(self) -> None:
         self.app.look()
         self.app.tell(self.fill)
-        self.app.signed = cloud_jobs.signed_in()
-        self.app.tell(self.fill)
 
     def fill(self) -> None:
         local = [(b.id, b.short, *STATES[state]) for b, _, state, _ in sorted(self.app.found, key=lambda one: one[1] is None)]
         line = lambda key, name, said, colour: Option(Content.assemble((f"{name:<14}", "bold" if said != "Not here" else css(DIM)), (f"● {said}", css(colour))), id=key)  # noqa: E731
-        options = [group("Local", first=True), *(line(*row) for row in local), group("Remote"), line("modal", "Modal", *SIGNED[self.app.signed])]
-        kept, places = self.place or (self.app.backend.id if self.app.backend else "modal"), self.query_one("#places", OptionList)
+        options = [group("Local", first=True), *(line(*row) for row in local), group("Remote"), line("bench", "GunCAD Bench", "Opens in your browser", GOOD)]
+        kept, places = self.place or (self.app.backend.id if self.app.backend else "bench"), self.query_one("#places", OptionList)
         with self.prevent(OptionList.OptionHighlighted):
             places.clear_options()
             places.add_options(options)
@@ -109,19 +108,13 @@ class Compute(VerticalScroll, can_focus=False):
     def _about(self) -> None:
         if not self.app.found:
             return
-        lines, button = self._modal_says() if self.place == "modal" else self._backend_says()
+        lines, button = ([BENCH_SAYS], "Open GunCAD Bench") if self.place == "bench" else self._backend_says()
         if (task := self.app.setting_up) and not task.over and task.place == self.place:
-            lines, button = ["Waiting for your browser…" if self.place == "modal" else "Building. You can do other things meanwhile."], "Stop"
+            lines, button = ["Building. You can do other things meanwhile."], "Stop"
         self.query_one("#about", Static).update(Content("\n").join(Content.assemble(*line) if isinstance(line, tuple) else Content(line) for line in lines))
         do = self.query_one("#do", Button)
         do.label, do.display = button, bool(button)
         self.query_one(RichLog).display = bool(task and task.place == self.place and not task.good)
-
-    def _modal_says(self) -> tuple[list, str]:
-        lines = [f"H100, ~${machines.rate('h100'):.2f} an hour, billed to your Modal account.", ""]
-        if self.app.signed is not False:
-            return [*lines, "You see the price before a run starts."], ""
-        return [*lines, ("Make an account at ", Content.from_markup("[@click=app.visit('https://modal.com')]modal.com[/]"), " with a payment method, then sign in. Your browser opens for it.")], "Sign in"
 
     def _backend_says(self) -> tuple[list, str]:
         backend, device, state, _ = next(one for one in self.app.found if one[0].id == self.place)
@@ -143,7 +136,9 @@ class Compute(VerticalScroll, can_focus=False):
         task, place = self.app.setting_up, self.place
         if not self.query_one("#do").display:
             return
-        if task and not task.over:
+        if place == "bench":
+            self.app.open_bench()
+        elif task and not task.over:
             # Only its button stops it, or a second Enter would.
             if task.place == place and isinstance(event, Button.Pressed):
                 task.stop()
@@ -151,11 +146,10 @@ class Compute(VerticalScroll, can_focus=False):
                 self.app.notify("One at a time", severity="warning")
         elif self.app.lacks.get(place):
             self.look()
-        elif place == "modal" or self.app.can_start(needs_solver=False):
-            if place != "modal":
-                self.app.chosen = place
+        elif self.app.can_start(needs_solver=False):
+            self.app.chosen = place
             self.app.setting_up = Task(place)
-            self.app.setting_up.start(self.app.backend if place != "modal" else None)
+            self.app.setting_up.start(self.app.backend)
             self._tick()
 
     def _tick(self) -> None:

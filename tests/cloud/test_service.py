@@ -365,3 +365,11 @@ def test_an_adapter_unlike_its_dimensions_fails(modal):
     calls["begin"]()
     [record] = site.records()
     assert record["state"] == "failed" and "dimensions say -6.0 to 58.0 mm" in record["reason"] and not calls["launched"]
+
+
+def test_a_run_whose_call_is_not_known_yet_is_not_called_stopped(modal):
+    client, _, calls = modal
+    run = begin(modal)
+    site.put(site.record(run), call_id=None)
+    assert client.post(f"/library/{run}/cancel").status_code == 400
+    assert not calls["stopped"] and site.record(run)["state"] == "queued"

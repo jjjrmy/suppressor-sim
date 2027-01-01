@@ -17,13 +17,14 @@ from textual.widgets import Button, ContentSwitcher, Footer, Input, Label, Optio
 from textual.widgets.option_list import Option
 
 from ssim import EXTENSION, OLD_EXTENSION
-from ssim.cloud import commands, local, machines
-from ssim.tui import cloud_jobs, hardware, jobs
-from ssim.tui.frame import Heading, Lines, Stripe, clock, group, titled
+from ssim.cloud import commands, local
+from ssim.tui import hardware, jobs
+from ssim.tui.compute import BENCH_SAYS
+from ssim.tui.frame import Heading, Lines, Stripe, group, titled
 
 STEPS = (("where", "Where"), ("can", "Can"), ("shot", "Shot"), ("detail", "Detail"), ("review", "Review"))
 QUESTIONS = {
-    "where": ("Where should it run?", "Local is this computer. Remote is a faster GPU, rented from Modal by the second."),
+    "where": ("Where should it run?", "Local is this computer. Remote is a GPU in the cloud."),
     "can": ("Which can?", "Type a path to an STL or STEP file, or pick one below. Tab completes it."),
     "shot": ("What is it shot with?", "The usual setup for the cartridge is filled in. Enter on a line changes it."),
     "detail": ("Any details to change?", "These are the settings of the guide in README.md. Most runs need no change."),
@@ -36,10 +37,6 @@ FIRST = "9mm-luger"
 PORTS = {1: "1 mm, like the rest of the can", 0.5: "0.5 mm, takes longer", 0.25: "0.25 mm, takes much longer", 0.125: "0.125 mm, may not fit or finish"}
 UNITS = {"auto": "found from its size", "mm": "mm", "in": "inches", "cm": "cm", "m": "m"}
 ENDS = {"auto": "found from its holes", "rear": "the low end of its axis", "front": "the high end of its axis"}
-
-
-def usd(low: float, high: float) -> str:
-    return f"~${low:.2f} to ${high:.2f}"
 
 
 # --- pieces -----------------------------------------------------------------------------------------------------------
@@ -309,21 +306,17 @@ class Wizard(Screen):
         yield Choice("Cells in side ports", "port")
         yield Choice("The file is in", "units")
         yield Choice("End that screws on", "end")
-        yield Choice("GPU on Modal", "machine")
 
     def _ask_review(self) -> ComposeResult:
         with Horizontal(classes="field"):
             yield Label("Name")
             yield Input(id="name", max_length=70, compact=True)
-        with Horizontal(classes="field", id="limit-line"):
-            yield Label("Time limit, hours")
-            yield Input(f"{cloud_jobs.GUIDE_HOURS:g}", type="number", id="limit", compact=True)
         yield Static("", id="check")
         yield Static("", id="plan")
         yield RichLog(id="log", wrap=True, highlight=False)
 
     def on_mount(self) -> None:
-        self.at, self.where, self.signed = 0, None, None
+        self.at, self.where = 0, None
         # None is the made-up can, once `made_up` says so.
         self.can: Path | None = None
         self.made_up, self.read, self.facts, self.reading = False, None, None, None
@@ -339,13 +332,12 @@ class Wizard(Screen):
         self.query_one("#port", Choice).fill({f"{k:g}": v for k, v in PORTS.items()}, "1")
         self.query_one("#units", Choice).fill(UNITS, "auto")
         self.query_one("#end", Choice).fill(ENDS, "auto")
-        self.query_one("#machine", Choice).fill({k: f"{v}, ~${machines.rate(k):.2f} an hour" for k, v in cloud_jobs.MACHINES.items()}, "h100")
         self._usual()
         self._list_cans("")
         self.show(0)
 
     def on_screen_resume(self) -> None:
-        # It may have been built or signed in to meanwhile.
+        # It may have been built meanwhile.
         if self.at == 0:
             self.look()
 
@@ -369,7 +361,6 @@ class Wizard(Screen):
         self.say("")
         made_up = self.made_up
         self.query_one("#units").display = self.query_one("#end").display = not made_up
-        self.query_one("#machine").display = self.query_one("#limit-line").display = self.where == "modal"
         if key == "detail":
             self._adapters()
         if key == "review":
@@ -399,11 +390,15 @@ class Wizard(Screen):
     def action_next(self) -> None:
         key = STEPS[self.at][0]
         if key == "review":
-            # Only its own button, so that no shortcut can spend money.
+            # Only its own button, so that no shortcut starts a run.
             if self.focused is self.query_one("#next"):
                 self.start()
             else:
                 self.query_one("#next").focus()
+            return
+        if key == "where" and self._place() == "bench":
+            self.say("")
+            self.app.open_bench()
             return
         problem = getattr(self, f"_problem_{key}", lambda: "")()
         if problem:
@@ -426,11 +421,10 @@ class Wizard(Screen):
     @work(thread=True, exclusive=True, group="look")
     def look(self) -> None:
         self.app.look()
-        busy, signed = jobs.busy_run(), cloud_jobs.signed_in()
-        self.app.tell(self._looked, busy, signed)
+        self.app.tell(self._looked, jobs.busy_run())
 
-    def _looked(self, busy: str | None, signed: bool) -> None:
-        self.busy, self.signed = busy, signed
+    def _looked(self, busy: str | None) -> None:
+        self.busy = busy
         places, options = self.query_one("#places", OptionList), [group("Local", first=True)]
         for backend, device, state, said in sorted(self.app.found, key=lambda one: one[1] is None):
             if device is None:
@@ -440,9 +434,9 @@ class Wizard(Screen):
             told = f"{busy} is running. Only one run at a time here" if busy else said if state == "ready" else f"{said}. Enter shows how"
             options.append(Option(Content.assemble(("● ", GOOD if ready else WARN), (backend.short, "bold"), f"\n  {device.name}. ", (told, GOOD if ready else WARN)), id=backend.id))
         options.append(group("Remote"))
-        options.append(Option(Content.assemble(("● ", GOOD if signed else WARN), ("Modal", "bold"), "\n  H100. ", ("Ready" if signed else "Not signed in", GOOD if signed else WARN)), id="modal"))
+        options.append(Option(Content.assemble(("● ", GOOD), ("GunCAD Bench", "bold"), ("\n  Opens in your browser", GOOD)), id="bench"))
         now = self._place()
-        kept = (now if now != "looking" else None) or self.where or (self.app.backend.id if self.app.backend else "modal")
+        kept = (now if now != "looking" else None) or self.where or (self.app.backend.id if self.app.backend else "bench")
         places.clear_options()
         places.add_options(options)
         places.highlighted = next((n for n, o in enumerate(options) if o.id == kept and not o.disabled), len(options) - 1)
@@ -451,14 +445,9 @@ class Wizard(Screen):
     @on(OptionList.OptionHighlighted, "#places")
     def _about(self) -> None:
         place, about = self._place(), self.query_one("#about-where", Static)
-        if place == "modal" and self.signed is False:
-            about.update(Content("Press Enter to sign in. You only do it once."))
-        elif place == "modal":
-            about.update(Content.assemble((f"An H100 with its CPU and memory is ~${machines.rate('h100'):.2f} an hour. You see an estimate and set a limit before anything starts. "
-                                           "The run goes on if you close this.", DIM)))
-        else:
-            notes = next((d.notes for b, d, _, _ in self.app.found if b.id == place and d), ())
-            about.update(Content("\n".join(notes)).stylize(DIM))
+        notes = [BENCH_SAYS] if place == "bench" else next((d.notes for b, d, _, _ in self.app.found if b.id == place and d), ())
+        about.update(Content("\n".join(notes)).stylize(DIM))
+        self._button()
 
     def _place(self) -> str | None:
         places = self.query_one("#places", OptionList)
@@ -472,22 +461,14 @@ class Wizard(Screen):
         place = self._place()
         if place in (None, "looking"):
             return "Still looking"
-        if place == "modal":
-            if not self.signed:
-                self._set_up("modal")
-                return "Sign in to Modal first"
-        else:
-            if self.busy:
-                return f"{self.busy} is still running"
-            self.app.chosen = place
-            if not self.app.ready:
-                self._set_up(place)
-                return "Build it first, or pick Modal"
+        if self.busy:
+            return f"{self.busy} is still running"
+        self.app.chosen = place
+        if not self.app.ready:
+            self.app.show_compute(place)
+            return "Build it first, or pick GunCAD Bench"
         self.where = place
         return ""
-
-    def _set_up(self, place: str) -> None:
-        self.app.show_compute(place)
 
     # --- can ---
 
@@ -693,15 +674,12 @@ class Wizard(Screen):
         return jobs.Setup(None if self.made_up else self.can, value("cartridge"), value("load"), value("thread"), self._number("barrel"), self.query_one("#name", Input).value.strip(),
                           None if mount in ("", "none") else mount, float(value("port")), units, end)
 
-    def machine(self) -> str:
-        return self.query_one("#machine", Choice).value if self.where == "modal" else "h100"
-
     def _review(self) -> None:
         """Check it, unless nothing has changed since the last time"""
         self._suggest_name()
         setup = self.setup()
         given = tuple(v for k, v in vars(setup).items() if k != "name")
-        key = (given, self.can.stat().st_mtime_ns if self.can and self.can.exists() else 0, self.where, self.machine())
+        key = (given, self.can.stat().st_mtime_ns if self.can and self.can.exists() else 0, self.where)
         if key == self.key and (self.checking or self.checked):
             self._reviewed()
             return
@@ -710,18 +688,18 @@ class Wizard(Screen):
         self.key, self.checked, self.checking, self.trouble = key, None, local.Stop(), ""
         self.query_one(RichLog).clear()
         self._reviewed()
-        backend = next((b for b in hardware.BACKENDS if b.id == self.where), None)
-        self.check(setup, key, self.checking, backend is None or backend.amrex != "NONE", "single" if backend and backend.amrex == "SYCL" else "double", self.machine())
+        backend = next(b for b in hardware.BACKENDS if b.id == self.where)
+        self.check(setup, key, self.checking, backend.amrex != "NONE", "single" if backend.amrex == "SYCL" else "double")
 
     @work(thread=True, group="check")
-    def check(self, setup: jobs.Setup, key: tuple, stop: local.Stop, gpu: bool, precision: str, machine: str) -> None:
+    def check(self, setup: jobs.Setup, key: tuple, stop: local.Stop, gpu: bool, precision: str) -> None:
         log = self.query_one(RichLog)
         # One that was stopped may still be tidying up in the same folder.
         with self.one_check:
             if stop.asked:
                 return
             try:
-                found, problem = jobs.check(setup, gpu, lambda line: self.app.tell(log.write, line), stop, machine, precision), ""
+                found, problem = jobs.check(setup, gpu, lambda line: self.app.tell(log.write, line), stop, precision), ""
             except (ValueError, OSError, KeyError) as error:
                 found, problem = None, str(error)
         if not stop.asked:
@@ -733,29 +711,12 @@ class Wizard(Screen):
         self.checking = None
         self.checked = found
         self.trouble = problem
-        if found and found.ok and self.where == "modal" and found.hours:
-            box = self.query_one("#limit", Input)
-            if self._number("limit") < found.hours[0][1] and box.value == f"{cloud_jobs.GUIDE_HOURS:g}":
-                from math import ceil
-
-                box.value = f"{min(cloud_jobs.MOST_HOURS, ceil(found.hours[0][1] * 2) / 2):g}"
         self._reviewed()
         if self.at == 4 and not (found and found.ok):
             # Away from the name, where c and l are only letters.
             self.query_one("#back").focus()
-        elif self.at == 4 and self.where != "modal":
+        elif self.at == 4:
             self.query_one("#next").focus()
-
-    def cost(self) -> tuple[float, float] | None:
-        """What the runs are estimated to cost, lowest and highest"""
-        rows = self.checked.rows if self.checked else None
-        if not rows:
-            return None
-        rows = rows[:1] if self.checked.bare else rows
-        return sum(r["usd_range"][0] for r in rows), sum(r["usd_range"][1] for r in rows)
-
-    def most(self) -> float:
-        return cloud_jobs.most_usd(self.machine(), cloud_jobs.limits(self._number("limit"), self.checked.bare is None))
 
     def _reviewed(self) -> None:
         box, plan = self.query_one("#check", Static), self.query_one("#plan", Static)
@@ -784,62 +745,22 @@ class Wizard(Screen):
     def _plan(self, checked: jobs.Checked) -> Content:
         from ssim.tui.app import expected
 
-        parts: list = [("Runs   ", DIM), "the can, then the bare muzzle" if self.where != "modal" else "the can and the bare muzzle, each on its own GPU once one is free"]
-        if checked.bare:
-            parts[1] = f"the can. The finished bare run {checked.bare} is used again"
-        if self.where != "modal":
-            device = next((d for b, d, _, _ in self.app.found if b.id == self.where), None)
-            return Content.assemble(*parts, ("\nTime   ", DIM), expected(checked.hours, device) if device else "")
-        cost = self.cost()
-        if cost is None:
-            return Content.assemble(*parts, ("\nThe cost couldn't be worked out, so this can't be started from here", BAD))
-        hours, name = checked.hours, cloud_jobs.MACHINES[self.machine()].split(",")[0]
-        times = [f"~{clock(low * 3600)} to {clock(high * 3600)}" for low, high in hours]
-        parts += [("\nTime   ", DIM), f"{times[0]} for the can" + ("" if checked.bare else f", {times[1]} for the bare muzzle"),
-                  ("\nCost   ", DIM), (usd(*cost), "bold"), f" in all, at ~${machines.rate(self.machine()):.2f} an hour for an {name}"]
-        basis = (f"\nEstimated as `ssim estimate` does, at Modal's list prices of {machines.PRICES_FROM}. Yours can differ", DIM)
-        if problem := self._limit_problem():
-            return Content.assemble(*parts, basis, (f"\n{problem}", WARN))
-        parts += [("\nLimit  ", DIM), f"at most ${self.most():.2f}, if {'it reaches its' if checked.bare else 'both reach their'} limit and take 15 min to save", basis]
-        if hours[0][1] > self._number("limit"):
-            parts.append(("\nThe can may need more time than that. It then stops with a checkpoint, and going on costs more", WARN))
-        if local.commit().endswith("-edited"):
-            parts.append(("\nModal gets the last committed solver, without your changes to it", WARN))
-        return Content.assemble(*parts)
-
-    def _limit_problem(self) -> str:
-        from ssim.cloud import estimate
-
-        try:
-            cloud_jobs.check_hours(self._number("limit"))
-        except ValueError as error:
-            return str(error)
-        row = self.checked.rows[0]
-        return (estimate.too_much(row, self._number("limit")) or "") if row["port_mm"] < 1 else ""
-
-    @on(Input.Changed, "#limit")
-    def limit_typed(self) -> None:
-        if self.checked and self.checked.ok:
-            self._reviewed()
+        runs = f"the can. The finished bare run {checked.bare} is used again" if checked.bare else "the can, then the bare muzzle"
+        device = next((d for b, d, _, _ in self.app.found if b.id == self.where), None)
+        return Content.assemble(("Runs   ", DIM), runs, ("\nTime   ", DIM), expected(checked.hours, device) if device else "")
 
     @on(Input.Changed, "#name")
     def name_typed(self) -> None:
         self._so_far()
 
     @on(Input.Submitted, "#name")
-    @on(Input.Submitted, "#limit")
-    def line_given(self, event: Input.Submitted) -> None:
-        limit = self.query_one("#limit")
-        (limit if event.input.id == "name" and self.where == "modal" else self.query_one("#next")).focus()
+    def name_given(self) -> None:
+        self.query_one("#next").focus()
 
     def _button(self) -> None:
-        button, cost = self.query_one("#next", Button), None
-        button.label, button.variant = "Next", "primary"
-        if STEPS[self.at][0] == "review":
-            button.label, button.variant = "Start", "success"
-            if self.where == "modal":
-                cost = self.cost()
-                button.label, button.variant = f"Start on Modal, {usd(*cost)}…" if cost else "Start on Modal…", "warning"
+        button, key = self.query_one("#next", Button), STEPS[self.at][0]
+        button.label = "Start" if key == "review" else "Open GunCAD Bench" if key == "where" and self._place() == "bench" else "Next"
+        button.variant = "success" if key == "review" else "primary"
         button.refresh(layout=True)
 
     def start(self) -> None:
@@ -854,14 +775,8 @@ class Wizard(Screen):
             problem = "Still checking"
         elif not self.checked or not self.checked.ok:
             problem = "This can't run as it is"
-        elif self.where == "modal" and self.cost() is None:
-            problem = "The cost isn't known"
-        elif self.where == "modal":
-            problem = problem or self._limit_problem()
         if problem:
             self.say(problem)
-        elif self.where == "modal":
-            self._confirm(setup)
         elif self.app.can_start():
             try:
                 folder = jobs.create(setup, self.checked, self.app.backend)
@@ -872,27 +787,6 @@ class Wizard(Screen):
             self.started = True
             self.app.pop_screen()
             self.app.begin(jobs.Job(folder))
-
-    @work(exclusive=True, group="confirm")
-    async def _confirm(self, setup: jobs.Setup) -> None:
-        from ssim.tui.app import Ask
-
-        hours, machine, runs = self._number("limit"), self.machine(), "1 run" if self.checked.bare else "2 runs"
-        name = cloud_jobs.MACHINES[machine].split(",")[0]
-        said = (f"Start {runs} on Modal? This costs real money, paid by your Modal account.\n\nEstimated: {usd(*self.cost())} on an {name}\nAt most: ${self.most():.2f}, at the limit you set")
-        if not await self.app.push_screen_wait(Ask(said, "Start and pay", "Not now", "Start on Modal")) or self.started:
-            return
-        self.started = True
-        try:
-            plan = cloud_jobs.new(setup, self.checked, machine, hours)
-            cloud_jobs.launch(plan)
-        except (ValueError, OSError) as error:
-            self.started = False
-            self.say(str(error))
-            return
-        self._remember()
-        self.app.pop_screen()
-        self.app.follow(setup.name)
 
     def _remember(self) -> None:
         if self.can:
@@ -907,7 +801,7 @@ class Wizard(Screen):
         rows = []
         if self.at > 0:
             backend = next((b.short for b in hardware.BACKENDS if b.id == self.where), "")
-            rows.append(("Where", f"Remote, Modal {cloud_jobs.MACHINES[self.machine()].split(',')[0]}" if self.where == "modal" else f"Local, {backend}"))
+            rows.append(("Where", f"Local, {backend}"))
         if self._can_known():
             rows.append(("Can", f"{'made-up can' if self.made_up else self.can.name}\n{self.fact}"))
         if self.at > 1:

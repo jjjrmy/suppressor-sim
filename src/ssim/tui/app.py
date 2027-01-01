@@ -1,4 +1,4 @@
-"""The app of `ssim tui`, and its screens for a run that is going. The home screen is in home.py, a new run in wizard.py, one on Modal in cloud_view.py, and the viewer in view.py."""
+"""The app of `ssim tui`, and its screens for a run that is going. The home screen is in home.py, a new run in wizard.py, and the viewer in view.py."""
 
 import contextlib
 import signal
@@ -16,10 +16,8 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, ProgressBar, RichLog, Static
 
-from ssim.cloud import machines
-from ssim.tui import cloud_jobs, hardware, jobs, looks, render, scene, terminal
-from ssim.tui.cloud_view import CloudGoing
-from ssim.tui.compute import ComputeDialog, Task
+from ssim.tui import hardware, jobs, looks, render, scene, terminal
+from ssim.tui.compute import BENCH, ComputeDialog, Task
 from ssim.tui.frame import CSS, THEME, Heading, Stripe, clock, progress, titled
 from ssim.tui.help import Help, keys_of
 from ssim.tui.home import Home
@@ -223,14 +221,10 @@ class App(textual_app.App[None]):
         self.path, self.terminal = path, found or terminal.Terminal()
         self.job: jobs.Job | None = None
         self.worker: threading.Thread | None = None
-        # A build or a sign-in that was started from here.
+        # A build that was started from here.
         self.setting_up: Task | None = None
-        self.signed: bool | None = None
         self.lacks: dict[str, list[hardware.Missing]] = {}
         self.found: list = []
-        # Runs on Modal that are followed here, by the can's name.
-        self.clouds: dict[str, cloud_jobs.CloudJob] = {}
-        self.watch = cloud_jobs.Watch()
         # The backend the user picked, over the one suggested.
         self.chosen: str | None = None
 
@@ -259,12 +253,10 @@ class App(textual_app.App[None]):
                 signal.signal(getattr(signal, name), handler)
         if self.job and self.job.now.stage == "stopped":
             print(f"{self.job.folder.name}: {self.job.now.message}. Go on with it: uv run ssim tui")
-        for job in self._on_modal():
-            print(f"{job.name} goes on at Modal and costs money until it ends. Follow, stop or download it: uv run ssim tui")
         return self.return_code or 0
 
     def _end(self) -> None:
-        for stop in (self.setting_up.stop if self.setting_up else None, self.job.stop if self.job else None, self.watch.stop, *(job.stop for job in self.clouds.values())):
+        for stop in (self.setting_up.stop if self.setting_up else None, self.job.stop if self.job else None):
             if stop:
                 stop()
 
@@ -292,7 +284,7 @@ class App(textual_app.App[None]):
 
     @property
     def building(self) -> bool:
-        return bool(self.setting_up and not self.setting_up.over and self.setting_up.place != "modal")
+        return bool(self.setting_up and not self.setting_up.over)
 
     @property
     def backend(self) -> hardware.Backend | None:
@@ -331,39 +323,6 @@ class App(textual_app.App[None]):
     def show_compute(self, place: str | None = None) -> None:
         self.push_screen(ComputeDialog(place))
 
-    def follow(self, name: str) -> None:
-        """Show a run on Modal, and go on following it in the background. Starts nothing there."""
-        job = self.clouds.get(name)
-        if job is None or job.over:
-            job = self.clouds[name] = cloud_jobs.CloudJob(name, self.watch)
-            threading.Thread(target=job.run, name=f"modal {name}", daemon=True).start()
-        self.push_screen(CloudGoing(job))
-
-    def _on_modal(self) -> list[cloud_jobs.CloudJob]:
-        return [job for job in self.clouds.values() if cloud_jobs.still_going(job)]
-
-    @work(exclusive=True, group="resume")
-    async def resume_cloud(self, name: str) -> None:
-        """Go on with what hasn't finished on Modal, after a yes to what it can cost"""
-        runs, hours = cloud_jobs.unfinished(name), cloud_jobs.GUIDE_HOURS
-        if not runs:
-            self.notify(f"{name} has nothing to go on with on Modal", severity="warning")
-            return
-        most = sum(cloud_jobs.most_usd(run["gpu"].lower(), [hours]) for run in runs)
-        rate = machines.rate(runs[0]["gpu"].lower())
-        said = (f"Go on with {' and '.join(run['name'] for run in runs)} on Modal? This costs real money, paid by your Modal account: ~${rate:.2f} an hour{' for each' if len(runs) > 1 else ''}, "
-                f"and at most ${most:.2f} with a limit of {hours:g} hours.\n\nIt goes on from its last checkpoint, or starts over without one.")
-        if not await self.push_screen_wait(Ask(said, "Go on and pay", "Not now", "Go on, on Modal")):
-            return
-        try:
-            cloud_jobs.launch(cloud_jobs.again(name, hours))
-        except (ValueError, OSError) as error:
-            self.notify(str(error), severity="error")
-            return
-        if isinstance(self.screen, CloudGoing):
-            self.pop_screen()
-        self.follow(name)
-
     def loss(self) -> str:
         """What stopping now costs"""
         now = self.job.now
@@ -392,6 +351,10 @@ class App(textual_app.App[None]):
         if url.startswith("https://"):
             self.open_url(url)
 
+    def open_bench(self) -> None:
+        self.action_visit(BENCH)
+        self.notify(f"Opening {BENCH.removeprefix('https://')}")
+
     def close_viewer(self) -> None:
         self.pop_screen()
 
@@ -410,17 +373,10 @@ class App(textual_app.App[None]):
     async def action_quit(self) -> None:
         if isinstance(self.screen, Ask):
             return
-        elsewhere = "".join(f"\n\n{job.name} goes on at Modal, and costs money until it ends." for job in self._on_modal())
         if self.job and not self.job.over:
-            if not await self.push_screen_wait(Ask(f"A run is going. Quitting stops it. {self.loss()}{elsewhere}", "Stop it and quit", "Keep running", "Quit")):
+            if not await self.push_screen_wait(Ask(f"A run is going. Quitting stops it. {self.loss()}", "Stop it and quit", "Keep running", "Quit")):
                 return
         elif self.building and not await self.push_screen_wait(Ask("The solver is being built. Quitting stops that.", "Stop it and quit", "Keep building", "Quit")):
             return
-        elif away := self._on_modal():
-            most = sum(p.get("max_usd", 0) for job in away for p in job.parts() if p["status"] == "running")
-            said = (f"{' and '.join(job.name for job in away)} will go on at Modal after you quit, and costs money until it ends{f', at most ${most:.2f}' if most else ''}.\n\n"
-                    "Open this again to follow, stop or download it. Do look in again: Modal bills for a machine that fails to start until somebody stops it.")
-            if not await self.push_screen_wait(Ask(said, "Quit, let it go on", "Stay", "Quit")):
-                return
         self._end()
         self.exit()

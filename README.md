@@ -15,7 +15,7 @@ Give it a can as an STL or STEP file and a cartridge load. It works out the gas 
 
 Each can is compared with a bare muzzle, using the same load and barrel.
 
-**Anyone can run it:** in your own cloud account, from the command line or on your own GPU. See [Run it yourself](#run-it-yourself). [The terminal app](#the-terminal-app) does all of it in one window, with the results in 3D. You can also use another app that supports the solver, or [build your own](#build-your-own-ui).
+**Anyone can run it:** in your own cloud account, from the command line or on your own GPU. See [Run it yourself](#run-it-yourself). [The terminal app](#the-terminal-app) runs cans on your own computer and shows the results in 3D. You can also use another app that supports the solver, or [build your own](#build-your-own-ui).
 
 **On this page:** [One shot](#one-shot) · [Run it yourself](#run-it-yourself) · [Build your own UI](#build-your-own-ui) · [How it works](#how-it-works) · [The hard parts](#the-hard-parts) · [Why AMReX](#why-amrex) · [What to trust](#what-to-trust) · [Layout](#layout)
 
@@ -57,7 +57,7 @@ All pictures here are simulated: 9mm 147 gr subsonic from a 16 in barrel, on a f
 
 ## Run it yourself
 
-Anyone can run this solver, with any interface or none. There are four ways to do a full 3D run, and [the terminal app](#the-terminal-app) does B, C and D for you:
+Anyone can run this solver, with any interface or none. There are four ways to do a full 3D run, and [the terminal app](#the-terminal-app) does C and D for you:
 
 | | Good for | You need |
 |---|---|---|
@@ -72,7 +72,7 @@ You also need [uv](https://docs.astral.sh/uv/). For B, C and D, clone this repo 
 
 ### The terminal app
 
-Sets up a can, runs it on Modal or on your own GPU, and plays the results in 3D, all in one terminal window.
+Sets up a can, runs it on your own GPU, and plays the results in 3D, all in one terminal window. For a cloud GPU, it opens [GunCAD Bench](https://guncadbench.com/simulate) in your browser.
 
 ![The results of a baffled can in the terminal app: the can cut open with the hot gas in it, charts of the pressure, and the overall score](docs/images/tui-results.png)
 
@@ -89,18 +89,16 @@ uv run ssim tui
 
 ![The home screen, with two finished runs and the places a run can happen](docs/images/tui-home.png)
 
-1. **Pick where it computes.** The Compute panel (`c`) shows your own GPU and CPU under Local, and Modal under Remote. It builds the solver for your computer or signs you in to Modal. If a tool is missing, it gives you the command to install it.
+1. **Pick where it computes.** The Compute panel (`c`) shows your own GPU and CPU under Local, and builds the solver for them. If a tool is missing, it gives you the command to install it. GunCAD Bench, under Remote, opens in your browser.
 2. **Start a run with `n`.** It asks where to run it, which can (an STL or STEP file, or a made-up can to try it out), the shot and the level of detail. Then it checks that the bullet clears the can. Esc goes back without losing your answers.
-3. **Wait for it.** The can and a bare muzzle are both run, and a finished bare muzzle with the same settings is used again. `s` stops a run on this computer, and `r` goes on from its last checkpoint.
+3. **Wait for it.** The can and a bare muzzle are both run, and a finished bare muzzle with the same settings is used again. `s` stops a run, and `r` goes on from its last checkpoint.
 4. **Look at the results.** Press Enter on a finished run.
 
 ![The first step of a new run: where it should run](docs/images/tui-new-run.png)
 
-**Runs on Modal cost real money.** You see an estimate, set a time limit, and nothing starts before you say yes to the price. Closing the window doesn't stop them: they go on and cost money until they end. Open the app again and press Enter on the run to follow, stop or download it. Modal [bills for a machine that fails to start](docs/modal.md#if-a-run-doesnt-start) until somebody stops it, so do look in again.
+**Runs stop when you close the window**, and up to 10 minutes of work is lost.
 
-**Runs on this computer** stop when you close the window, and up to 10 minutes of work is lost.
-
-To open a results file directly, run `uv run ssim tui my-can.gcsim`, or press `o` on the home screen.
+To open a results file directly, run `uv run ssim tui my-can.gcsim`, or press `o` on the home screen. A results file from GunCAD Bench opens the same way.
 
 | In the results | |
 |---|---|
@@ -116,7 +114,7 @@ To open a results file directly, run `uv run ssim tui my-can.gcsim`, or press `o
 ### A. Your own simulator on Modal
 
 ```sh
-uvx --from https://github.com/jjjrmy/suppressor-sim/releases/download/v1.15.0/gcbench_simulate-1.15.0-py3-none-any.whl gcbench-simulate install
+uvx --from https://github.com/jjjrmy/suppressor-sim/releases/download/v1.15.1/gcbench_simulate-1.15.1-py3-none-any.whl gcbench-simulate install
 ```
 
 This signs you in to Modal, installs the compiled solver there and prints a private link. **Anyone with the link can start runs you pay for.** Your designs, results and bill stay in your account. [runner/README.md](runner/README.md) covers updating, changing the key and removing it.

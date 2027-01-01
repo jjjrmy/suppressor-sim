@@ -55,32 +55,25 @@ def check_name(name: str) -> None:
     for one in (name, bare_name(name)):
         if (commands.RUNS / one).exists():
             raise ValueError(f"There is already a run called {one}. Pick another name")
-    if (commands.RUNS / "geometry/tui" / name / "start.log").exists():
-        raise ValueError(f"{name} is being started on Modal. Pick another name")
 
 
-def print_hours(cases: Path, gpu: str = "h100", port_mm: str = "1") -> None:
-    """What a GPU on Modal would take for the can and the bare muzzle, as `ssim estimate` works it out"""
+def print_hours(cases: Path, port_mm: str) -> None:
+    """What an H100 would take for the can and the bare muzzle, as `ssim estimate` works it out"""
     from ssim.cloud import estimate
 
-    rows = [estimate.describe(mm, estimate.of_case(cases / name, gpu), gpu) for name, mm in (("can", float(port_mm)), ("bare", 1.0))]
-    print("ROWS", json.dumps(rows))
-    print("HOURS", json.dumps([row["hours_range"] for row in rows]))
+    print("HOURS", json.dumps([estimate.describe(mm, estimate.of_case(cases / name, "h100"), "h100")["hours_range"] for name, mm in (("can", float(port_mm)), ("bare", 1.0))]))
 
 
 @dataclass
 class Checked:
     ok: bool
     work: Path
-    # Hours on the GPU asked about as [low, high] for the can and the bare muzzle. None when they couldn't be worked out.
+    # Hours on an H100 as [low, high] for the can and the bare muzzle. None when they couldn't be worked out.
     hours: list[list[float]] | None = None
-    # The same two as `ssim estimate` gives them, with dollars and memory.
-    rows: list[dict] | None = None
     # What prep said about the can.
     notes: list[str] = field(default_factory=list)
     # The finished bare run that will be used again.
     bare: str | None = None
-    pair: str | None = None
 
 
 def options_for(setup: Setup, work: Path, can: bool) -> list[str]:
@@ -108,7 +101,7 @@ def finished_bare(pair: str, precision: str) -> str | None:
     return max(found, key=lambda b: b.started).path.name if found else None
 
 
-def check(setup: Setup, gpu: bool, tell: Callable[[str], None], stop: local.Stop, machine: str = "h100", precision: str = "double") -> Checked:
+def check(setup: Setup, gpu: bool, tell: Callable[[str], None], stop: local.Stop, precision: str = "double") -> Checked:
     """Prepare both cases the way README.md does and show what geometry prep says. Nothing is in the runs list yet."""
     from ssim.cloud.pairing import pair_key
 
@@ -141,11 +134,9 @@ def check(setup: Setup, gpu: bool, tell: Callable[[str], None], stop: local.Stop
         if not gpu:
             case.prepare(work / name, work / "h100" / name, options, site.SETTINGS, True)
     found: list[str] = []
-    hardware.run([*HOURS, str(work / ("cases" if gpu else "h100")), machine, f"{setup.port_mm:g}"], found.append, stop)
-    told = {line.split(" ", 1)[0]: line.split(" ", 1)[1] for line in found if line.startswith(("HOURS ", "ROWS "))}
-    pair = pair_key(work / "cases/can", SOLVER_VERSION)
-    return Checked(not stop.asked, work, json.loads(told["HOURS"]) if "HOURS" in told else None, json.loads(told["ROWS"]) if "ROWS" in told else None,
-                   notes, finished_bare(pair, precision), pair)
+    hardware.run([*HOURS, str(work / ("cases" if gpu else "h100")), f"{setup.port_mm:g}"], found.append, stop)
+    hours = next((json.loads(line.removeprefix("HOURS ")) for line in found if line.startswith("HOURS ")), None)
+    return Checked(not stop.asked, work, hours, notes, finished_bare(pair_key(work / "cases/can", SOLVER_VERSION), precision))
 
 
 def create(setup: Setup, checked: Checked, backend: hardware.Backend) -> Path:
@@ -343,14 +334,9 @@ class Listed:
         return self.can and self.run.get("status") == "done" and self.packed is None
 
     @property
-    def modal(self) -> bool:
-        """Whether it ran on Modal. Runs from before there were ids can't go on."""
-        return not self.run.get("local") and "run_id" in self.run
-
-    @property
-    def to_follow(self) -> bool:
-        """Whether Modal still has something of it to wait for or to download"""
-        return self.modal and (self.run.get("status") == "running" or not downloaded(self.folder, self.run))
+    def on_modal(self) -> bool:
+        """Whether `ssim run --modal` started it and Modal still has something of it to wait for or to download"""
+        return bool(self.run) and not self.run.get("local") and (self.run.get("status") == "running" or not downloaded(self.folder, self.run))
 
 
 def downloaded(folder: Path, run: dict) -> bool:

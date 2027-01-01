@@ -3,7 +3,6 @@
 import importlib.util
 import json
 import shutil
-import sys
 from pathlib import Path
 
 import made
@@ -12,7 +11,8 @@ import pytest
 from ssim import SOLVER_VERSION
 from ssim.cloud import commands, local
 from ssim.cloud.pairing import pair_key
-from ssim.tui import cloud_jobs, hardware, jobs
+from ssim.tui import hardware, jobs
+from ssim.tui.app import App
 
 _spec = importlib.util.spec_from_file_location("pack_runs_tui", Path(__file__).parents[1] / "results/test_pack.py")
 _made = importlib.util.module_from_spec(_spec)
@@ -85,94 +85,9 @@ def can_run(tmp_path, backend):
     return ready
 
 
-# Stands in for `ssim`. It answers run, fetch and stop itself and passes the rest on, so nothing here can reach Modal.
-CLOUD = """import json, shutil, sys, time
-from datetime import datetime, timezone
-from pathlib import Path
-made, runs, told = Path({made!r}), Path({runs!r}), Path({told!r})
-args = sys.argv[1:]
-if args[:1] not in (["run"], ["fetch"], ["stop"]):
-    from ssim.cli import main
-    sys.exit(main(args))
-with open(told / "calls", "a") as f:
-    f.write(json.dumps(args) + "\\n")
-name = args[args.index("--name") + 1] if "--name" in args else args[args.index("--resume") + 1] if "--resume" in args else args[1]
-folder = runs / name
-while (told / f"hold-{{args[0]}}").exists():
-    time.sleep(0.05)
-if (told / f"refuse-{{args[0]}}-{{name}}").exists() or "--modal" not in args and args[0] == "run":
-    sys.exit("error: Modal said no")
-def save(**changes):
-    now = json.loads((folder / "run.json").read_text()) if (folder / "run.json").exists() else {{}}
-    (folder / "run.json").write_text(json.dumps(now | changes))
-if args[0] == "run":
-    print("Building the image", flush=True)
-    if "--resume" not in args:
-        shutil.copytree(made / ("can-bare" if name.endswith("-bare") else "can"), folder, ignore=shutil.ignore_patterns("out", "run.json"))
-    save(name=name, mode="bullet", run_id="id-" + name, gpu="H100", started=datetime.now(timezone.utc).isoformat(), status="running", call_id="call", max_usd=13.02,
-         solver_commit="abc", solver_version=1, **({{}} if "--resume" in args else {{"wall_s": 0, "cost_usd": 0}}))
-    print(f"{{name}}: started on H100")
-elif args[0] == "stop":
-    save(status="cancelled", wall_s=60, cost_usd=0.08)
-elif args[0] == "fetch":
-    end = (told / f"ends-{{name}}").read_text() if (told / f"ends-{{name}}").exists() else "done"
-    save(status=end, wall_s=1200, cost_usd=1.58)
-    shutil.copytree(made / ("can-bare" if name.endswith("-bare") else "can") / "out", folder / "out", dirs_exist_ok=True)
-    sys.exit(0 if end == "done" else 1)
-"""
-LOOK = """import json, sys, time
-from pathlib import Path
-runs, told = Path(sys.argv[1]), Path({told!r})
-while True:
-    going = [r for r in (json.loads(f.read_text()) for f in runs.glob("*/run.json")) if r["status"] == "running" and not r.get("local")]
-    if not going:
-        break
-    print(json.dumps({{"runs": {{r["name"]: {{"started": r["started"], "state": "running", "ended": (told / f"ended-{{r['name']}}").exists(), "t_ms": 1.5, "end_ms": 6.0, "speed": 2.1e8, "last": "step 9", "reason": None}} for r in going}}}}), flush=True)
-    time.sleep(0.1)
-"""
-
-
 @pytest.fixture(autouse=True)
-def no_modal(tmp_path, monkeypatch):
-    """Whatever a test forgets to stand in for, it can't rent anything."""
-    monkeypatch.setattr(cloud_jobs, "SIGNED", ["false"])
-    monkeypatch.setattr(cloud_jobs, "LOOK", ["false"])
-    for name in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"):
-        monkeypatch.setenv(name, "none")
-    monkeypatch.setenv("MODAL_CONFIG_PATH", str(tmp_path / "no-modal.toml"))
-
-
-class Cloud:
-    """What the stand-in for Modal was asked, and what it should do"""
-
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
-
-    def calls(self, kind: str = "") -> list[list[str]]:
-        path = self.folder / "calls"
-        return [c for c in map(json.loads, path.read_text().splitlines()) if c[0].startswith(kind)] if path.exists() else []
-
-    def mark(self, name: str, text: str = "") -> None:
-        (self.folder / name).write_text(text)
-
-    def clear(self, name: str) -> None:
-        (self.folder / name).unlink(missing_ok=True)
-
-
-@pytest.fixture
-def cloud(tmp_path, backend, monkeypatch):
-    for name, can in (("can", True), ("can-bare", False)):
-        one = _made.make_run(tmp_path / "made" / name, can, 1e3 if can else 1e4, "bullet")
-        with open(one / "case.inputs", "a") as f:
-            f.write(GRID.format(can=" can" if can else ""))
-        shot = one / "handoff/handoff.json"
-        shot.write_text(json.dumps(json.loads(shot.read_text()) | {"barrel": {}}))
-    told = tmp_path / "cloud"
-    told.mkdir()
-    where = {"made": str(tmp_path / "made"), "runs": str(tmp_path / "runs"), "told": str(told)}
-    for name, text in (("stand_in.py", CLOUD), ("look.py", LOOK)):
-        (told / name).write_text(text.format(**where))
-    monkeypatch.setattr(jobs, "SSIM", [sys.executable, str(told / "stand_in.py")])
-    monkeypatch.setattr(cloud_jobs, "LOOK", [sys.executable, str(told / "look.py")])
-    monkeypatch.setattr(cloud_jobs, "signed_in", lambda: True)
-    return Cloud(told)
+def visited(monkeypatch) -> list[str]:
+    """The pages that would have opened in the browser"""
+    pages = []
+    monkeypatch.setattr(App, "open_url", lambda self, url, **_: pages.append(url))
+    return pages

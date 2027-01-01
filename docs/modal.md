@@ -35,7 +35,7 @@ ssim run --modal solver/runs/g3-bare.inputs --name g3-bare
 
 Each solver version gets its own app on Modal. Once a run is collected and no other is going, those apps are removed; the next run makes a new one.
 
-**Spending:** nothing stops runs at a total. `ssim spend` shows the total so far: the ledger or Modal's metered cost before credits, whichever is higher. The most a run can cost is `--max-hours` plus 15 minutes. If Modal has to start a run again, it only gets the time that is left, and `ssim run` or `ssim fetch` stops a run that goes past its limit. A container that fails before our code starts is only stopped by one of those two commands, so don't leave a detached run unwatched.
+**Spending:** nothing stops runs at a total. `ssim spend` shows the total so far: the ledger or Modal's metered cost before credits, whichever is higher. The most a run can cost is `--max-hours` plus 15 minutes. If Modal has to start a run again, it only gets the time that is left, and `ssim run` or `ssim fetch` stops a run that goes past its limit. What ends a run that never gets going is under [If a run doesn't start](#if-a-run-doesnt-start).
 
 ## Time and cost
 
@@ -129,4 +129,20 @@ This is for runs started from an app. `PUT /library/<id>/share` stores a [shared
 
 ## If a run doesn't start
 
-`ssim fetch` says so after ten minutes. `modal app logs ssim-<solver commit>` shows whether the container fails, and `ssim stop <name>` cancels it. Modal keeps retrying a container that fails to start, and bills for it.
+Modal keeps retrying a container that fails to start, and bills for it. Cancelling doesn't end that: Modal goes on trying, and a cancelled run whose container starts later still runs. So three things guard a run:
+
+- **A check first:** `ssim run --modal` starts the solver's image on a cheap machine without a GPU. If that fails, no GPU is rented. GunCAD Bench prepares each new run on that image, which does the same. A run that goes on from its checkpoint there skips it.
+- **A stop mark:** whatever stops a run also leaves a small file for it in `_stopped/` on the volume. If its container still starts later, it sees the file and quits before it does any work.
+- **A watchdog:** a tiny function on Modal beside each run. It works with every app closed and costs under a cent per hour.
+
+What the watchdog does:
+
+- **Not started after 20 minutes:** it stops the run and notes why. This also stops a run that is only waiting for a free GPU. Start it again later.
+- **The container keeps failing to start:** it stops the whole app on Modal, because nothing else ends the tries. It does so at least a minute after the run was stopped, by you or by the watchdog, and only when no other run is going or being prepared. It may need longer to be sure, and the tries go on until then. Results stay on the volume. `ssim run --modal` puts the app back by itself. In GunCAD Bench, press Repair, or Connect again in the browser.
+- **Still going past its time limit:** it stops the run about 35 minutes after the limit. Normally the run has stopped itself long before.
+
+If the watchdog can't be started, the run is stopped too. One try at starting may take 5 minutes at most. A run that has a checkpoint can go on from it afterwards.
+
+`ssim fetch` says after ten minutes that a run hasn't started. `modal app logs ssim-<solver commit>` shows whether the container fails, and `ssim stop <name>` stops it without waiting for the 20 minutes.
+
+As a hard cap on your bill, set a monthly budget for your workspace at [modal.com/settings/usage](https://modal.com/settings/usage).

@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,6 +32,9 @@ PREPARE_S = 1800
 # How far the ends of an adapter's STL may be from what its dimensions say.
 ADAPTER_OFF_MM = 1.0
 LIVE = ("preparing", "queued", "running", "packing")
+NOT_STARTED = "It didn't start on Modal in time, so it was ended. Either no machine was free or the machine kept failing to start"
+SWITCHED_OFF = "The machine kept failing to start, so the simulator was switched off to stop the bill. Your results are safe"
+OVERRAN = "It went on past its time limit, so it was ended"
 
 # The app's names for each load.
 LOADS = {
@@ -46,19 +50,18 @@ LOADS = {
 
 
 def records() -> list[dict]:
-    return [json.loads(f.read_text()) for f in (remote.VOLUME / remote.PENDING).glob("*.json")]
+    return [remote.read_record(f) for f in (remote.VOLUME / remote.PENDING).glob("*.json")]
 
 
 def record(run_id: str) -> dict | None:
     path = remote.VOLUME / remote.PENDING / f"{run_id}.json"
-    return json.loads(path.read_text()) if path.exists() else None
+    return remote.read_record(path) if path.exists() else None
 
 
 def put(run: dict, **changes) -> dict:
     path = remote.VOLUME / remote.PENDING / f"{run['run_id']}.json"
-    path.parent.mkdir(exist_ok=True)
     run = run | changes
-    path.write_text(json.dumps(run))
+    remote.write_record(path, run)
     return run
 
 
@@ -274,19 +277,33 @@ def resume(run_id: str, hours: float, launch) -> dict:
 
 # --- watching and ending ----------------------------------------------------------------------------------------------
 
-def listing(ended) -> list[dict]:
-    """Every pending run, with what it has cost so far. `ended(call_id)` tells how a call died, or None while it is fine."""
+def give_up(run: dict, reason: str) -> dict:
+    """Note why a run was ended. One with a checkpoint only stops, because everything a failed run has is deleted."""
+    out = remote.VOLUME / run["name"] / "out"
+    kept = any((out / folder / "header").exists() for folder in ("checkpoint", "checkpoint.old"))
+    return put(run, state="stopped" if kept else "failed", reason=reason)
+
+
+def listing(ended, stop) -> list[dict]:
+    """Every pending run, with what it has cost so far. `ended(call_id)` tells how a call died, or nothing while it is fine.
+
+    `stop(call_id)` ends one."""
     runs = []
     for run in records():
         seconds = (datetime.now(timezone.utc) - datetime.fromisoformat(run["started"])).total_seconds() if run.get("started") else 0
-        if run["state"] in LIVE and run.get("call_id"):
-            why = ended(run["call_id"])
+        if run["state"] in LIVE:
+            call = run.get("call_id")
+            why = ended(call) if call else None
+            if not why and run["state"] in ("preparing", "queued") and run.get("site") and seconds > PREPARE_S:
+                why = NOT_STARTED
             if why:
-                run = put(run, state="failed", reason=why[:200])
-        elif run["state"] == "preparing" and seconds > PREPARE_S:
-            run = put(run, state="failed", reason="Modal never got round to preparing it")
-        elif run["state"] == "queued" and run.get("site") and seconds > PREPARE_S:
-            run = put(run, state="failed", reason="Modal never started it")
+                try:
+                    if call:
+                        stop(call)
+                    run = give_up(run, why[:200])
+                except Exception:
+                    # Its record stays as it is, so the next look tries again.
+                    traceback.print_exc()
         runs.append(run)
     for run in runs:
         if run["state"] == "waiting" and run.get("site"):
@@ -308,6 +325,8 @@ def cancel(run_id: str, stop) -> bool:
         return False
     others = [r for r in records() if r["run_id"] != run_id and not r.get("for") and r.get("pair") == mine.get("pair") and r["state"] in (*LIVE, "waiting")]
     ending = [mine] + ([] if others else [r for r in records() if r.get("for") == run_id and r["state"] in LIVE])
+    if any(run["state"] == "queued" and not run.get("call_id") for run in ending):
+        raise ValueError("It is just being started. Stop it again in a minute")
     for run in ending:
         if run.get("call_id") and run["state"] in LIVE:
             stop(run["call_id"])

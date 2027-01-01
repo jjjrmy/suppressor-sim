@@ -9,9 +9,10 @@ from pathlib import Path
 
 import modal
 
-from ssim.cloud import library, remote, site
+from ssim.cloud import guard, library, remote, site
+from ssim.cloud.guard import ended, stop
 from ssim.cloud.machines import MEMORY_GIB
-from ssim.cloud.service import SOLVER_APP, api, ended, launch, stop
+from ssim.cloud.service import SOLVER_APP, api, launch
 
 # The app, its volume and its secret all have this name.
 NAME = "gcbench-simulate"
@@ -56,7 +57,7 @@ def _images():
 # A checkout has no compiled solver to install, but its tests import this.
 _small, _full = _images() if modal.is_local() and (PAYLOAD / "about.json").exists() else (None, None)
 app = modal.App(NAME)
-_common = {"volumes": {str(remote.VOLUME): modal.Volume.from_name(NAME, create_if_missing=True, version=2)}}
+_common = {"volumes": {str(remote.VOLUME): modal.Volume.from_name(NAME, create_if_missing=True, version=2)}, "startup_timeout": guard.STARTUP_S}
 
 
 @app.function(image=_full, memory=MEMORY_GIB * 1024, timeout=3600, scaledown_window=2, **_common)
@@ -64,17 +65,25 @@ def solve(run_id: str, gpu: bool, wall_limit_s: float, extra: list[str]) -> dict
     return remote.solve(run_id, gpu, wall_limit_s, extra, about()["solver"])
 
 
+# In the web service's image, so what breaks the solver's can't break the watchdog.
+@app.function(image=_small, **guard.TINY, **_common)
+def watch(*args) -> None:
+    guard.watch(*args)
+
+
 # One at a time, so two runs of the same shot don't each start a bare run.
 @app.function(image=_full, max_containers=1, cpu=2, memory=4096, timeout=1200, scaledown_window=2, **_common)
 def prepare(run_id: str, setup: dict) -> None:
-    remote._volume().reload()
+    if remote.stopped():
+        return
     site.begin(run_id, setup, about()["solver"], launch, stop)
 
 
 # On its own, so it never waits for a run that is being prepared.
 @app.function(image=_full, max_containers=2, cpu=2, memory=4096, timeout=600, scaledown_window=30, **_common)
 def estimate(setup: dict, stl: bytes, adapter: bytes) -> dict:
-    remote._volume().reload()
+    if remote.stopped():
+        return {"error": "It was stopped"}
     try:
         return site.estimate_of(setup, stl, adapter)
     except ValueError as error:
@@ -84,19 +93,28 @@ def estimate(setup: dict, stl: bytes, adapter: bytes) -> dict:
 @app.function(image=_full, max_containers=1, cpu=1, memory=4096, timeout=1200, scaledown_window=2, **_common)
 def score(run_ids: list[str]) -> None:
     """For runs from before results files held a score. No simulation."""
-    remote._volume().reload()
+    if remote.stopped():
+        return
     for run_id in run_ids:
         library.work_out_score(run_id)
         remote._commit()
 
 
+def _prepare(run_id: str, setup: dict) -> None:
+    guard.spawn(NAME, prepare, watch, (run_id, setup), f"{setup['name']}-{run_id}", site.PREPARE_S, site.PREPARE_S)
+
+
+def _score(run_ids: list[str]) -> None:
+    guard.spawn(NAME, score, watch, (run_ids,), "", site.PREPARE_S, site.PREPARE_S)
+
+
 def _estimated(setup: dict, stl: bytes, adapter: bytes) -> dict:
     """Modal answers a web request itself after 150 s, in a way a browser can't read, so this gives up first."""
-    call = estimate.spawn(setup, stl, adapter)
+    call = guard.spawn(NAME, estimate, watch, (setup, stl, adapter), "", ESTIMATE_WAIT_S, ESTIMATE_WAIT_S)
     try:
         return call.get(timeout=ESTIMATE_WAIT_S)
     except (TimeoutError, modal.exception.TimeoutError):
-        call.cancel()
+        stop(call.object_id)
         return {"error": "The estimate took too long. Try again in a minute"}
 
 
@@ -104,4 +122,4 @@ def _estimated(setup: dict, stl: bytes, adapter: bytes) -> dict:
 @modal.concurrent(max_inputs=20)
 @modal.asgi_app()
 def web():
-    return api(remote._volume(), os.environ.get(KEY, ""), prepare.spawn, launch, ended, stop, about(), _estimated, score.spawn)
+    return api(remote._volume(), os.environ.get(KEY, ""), _prepare, launch, ended, stop, about(), _estimated, _score)

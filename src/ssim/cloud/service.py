@@ -18,7 +18,7 @@ from pathlib import Path
 
 import modal
 
-from ssim.cloud import library, remote, site
+from ssim.cloud import guard, library, remote, site
 from ssim.cloud.machines import CPU_CORES, GPUS
 from ssim.geometry.fields import FIELDS, REGISTERS, check_fields
 
@@ -32,22 +32,8 @@ COPY_S = 600
 def launch(name: str, gpu: str, hours: float) -> str:
     function = modal.Function.from_name(os.environ[SOLVER_APP], "solve").with_options(
         gpu=GPUS[gpu], cpu=CPU_CORES[gpu], timeout=int(hours * 3600) + remote.GRACE_S)
-    return function.spawn(name, gpu != "cpu", hours * 3600, []).object_id
-
-
-def ended(call_id: str) -> str | None:
-    """How a call died, or None while it is going or once it returned."""
-    try:
-        modal.FunctionCall.from_id(call_id).get(timeout=0)
-    except (TimeoutError, ConnectionError, modal.exception.ConnectionError):
-        return None
-    except Exception as error:
-        return f"{type(error).__name__}: {error}"
-    return None
-
-
-def stop(call_id: str) -> None:
-    modal.FunctionCall.from_id(call_id).cancel(terminate_containers=True)
+    watchdog = modal.Function.from_name(os.environ[SOLVER_APP], "watch")
+    return guard.spawn(os.environ[SOLVER_APP], function, watchdog, (name, gpu != "cpu", hours * 3600, []), name, guard.solve_limit(hours)).object_id
 
 
 def checked_adapter(told: dict, barrel_thread: str) -> dict:
@@ -246,7 +232,7 @@ def api(volume, key: str, prepare, launch, ended, stop, about: dict, estimate=No
         return work
 
     def listed(_):
-        found = library.history(ended, about["solver"])
+        found = library.history(ended, stop, about["solver"])
         volume.commit()
         if score and (new := [run_id for run_id in library.unscored() if run_id not in scoring]):
             scoring.update(new)

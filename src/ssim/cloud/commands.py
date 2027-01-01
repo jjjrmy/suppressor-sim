@@ -201,7 +201,7 @@ def _run(args) -> int:
         call = app.launch("solve", args.gpu, args.max_hours, name, gpu, args.max_hours * 3600, args.set if args.resume else [])
     except BaseException as error:
         if "run_id" in run:
-            history.put(record | {"state": "failed", "reason": f"it didn't start: {type(error).__name__}"})
+            history.put(record | {"state": "failed", "reason": f"it didn't start: {error or type(error).__name__}"[:300]})
         raise
     run["call_id"] = call.object_id
     case.save(folder, run)
@@ -222,7 +222,7 @@ def _fetch(args) -> int:
 def _collect(name: str, fields: bool) -> int:
     import modal
 
-    from ssim.cloud import app, case, spend
+    from ssim.cloud import app, case, guard, spend
 
     folder = RUNS / name
     run = case.load(folder)
@@ -235,14 +235,16 @@ def _collect(name: str, fields: bool) -> int:
             except TimeoutError:
                 if _overdue(run):
                     print(f"{name}: past its time limit, so it is being stopped")
-                    call.cancel(terminate_containers=True)
+                    guard.stop(run["call_id"])
                     result = {"status": "stopped", "wall_s": _elapsed(run)}
+                    break
+                if result := _given_up(run):
                     break
                 if time.time() - waited > 600:
                     running = running or _has_started(name, run["started"])
                     print(f"{name}: still running" if running else
                           f"{name}: not started yet. Either Modal has no free GPU or the container fails to start; "
-                          f"`modal app logs ssim-{run.get('solver_commit')}` shows which, and `ssim stop` cancels it", flush=True)
+                          f"`modal app logs ssim-{run.get('solver_commit')}` shows which. It is given up after 20 minutes, or now with `ssim stop`", flush=True)
                     waited = time.time()
             except KeyboardInterrupt:
                 print(f"\n{name} is still running on Modal. Collect it with: ssim fetch {name}")
@@ -290,6 +292,18 @@ def _overdue(run: dict) -> bool:
     return _elapsed(run) > run["max_usd"] / spend.rate(run["gpu"].lower()) * 3600 + 120
 
 
+def _given_up(run: dict) -> dict | None:
+    """The result of a run that was stopped before it got going. Modal goes on calling it pending."""
+    from ssim.cloud import guard, history, site
+
+    at = guard.stopped_at(run["call_id"])
+    # `ssim stop` notes the end itself, right after it told the call to stop.
+    if at is None or time.time() - at < 60:
+        return None
+    reason = next((r.get("reason") for r in history.pending() if r["run_id"] == run.get("run_id")), None)
+    return {"status": "failed", "wall_s": max(0, at - datetime.fromisoformat(run["started"]).timestamp()), "tail": reason or site.NOT_STARTED}
+
+
 def _check(name: str, folder: Path) -> None:
     if bad := _bad_files(folder):
         for f in bad:
@@ -335,7 +349,7 @@ def _has_started(name: str, launched: str) -> bool:
     from ssim.cloud.remote import STARTED
 
     try:
-        at = float(b"".join(volume.read_file(f"{name}/{STARTED}")))
+        at = float(b"".join(volume.read_file(f"{name}/{STARTED}")).split()[0])
     except FileNotFoundError:
         return False
     # A resumed run still has the marker from last time.
@@ -402,7 +416,8 @@ def _settle() -> None:
         try:
             result = call.get(timeout=0)
         except TimeoutError:
-            continue
+            if not (result := _given_up(run)):
+                continue
         except Exception as error:
             if not _has_ended(call):
                 continue
@@ -495,15 +510,13 @@ def _cancel(args) -> int:
 
 
 def _stop(args) -> int:
-    import modal
-
-    from ssim.cloud import case, history
+    from ssim.cloud import case, guard, history
 
     folder = RUNS / args.name
     run = case.load(folder)
     if run["status"] != "running":
         raise ValueError(f"{args.name} isn't running")
-    modal.FunctionCall.from_id(run["call_id"]).cancel(terminate_containers=True)
+    guard.stop(run["call_id"])
     seconds = (datetime.now(timezone.utc) - datetime.fromisoformat(run["started"])).total_seconds()
     _finish(folder, run, {"status": "cancelled", "wall_s": seconds})
     if "run_id" in run:
