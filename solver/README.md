@@ -32,7 +32,7 @@ cmake -S solver -B solver/build-cuda -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHI
 cmake --build solver/build-cuda -j 8
 ```
 
-On Windows ([what to install](../README.md#c-your-own-nvidia-gpu)), the CPU build needs Visual Studio 2022 with its own Clang, because Microsoft's compiler can't build AMReX with OpenMP. The NVIDIA build goes through Ninja, in the x64 Native Tools Command Prompt. It has only been compiled, never run:
+On Windows ([what to install](../README.md#c-your-own-nvidia-gpu)), the CPU build needs Visual Studio 2022 with its own Clang, because Microsoft's compiler can't build AMReX with OpenMP. The NVIDIA build goes through Ninja, in the x64 Native Tools Command Prompt. A whole run was reported on a Windows PC with an NVIDIA card:
 
 ```bat
 cmake -S solver -B solver/build -G "Visual Studio 17 2022" -T ClangCL
