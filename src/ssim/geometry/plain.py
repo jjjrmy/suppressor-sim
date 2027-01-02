@@ -18,6 +18,12 @@ def solid(name: str = "plain") -> m3.Manifold:
     """`vented` adds a thin gap through the first two washers and a hole through the front."""
     if name == "ported":
         return ported()
+    if name == "reflex":
+        return reflex()
+    if name == "eccentric":
+        return eccentric()
+    if name == "monocore":
+        return monocore()
     out = tube(0, LENGTH, OUTSIDE) - tube(-1, MOUNT, 5.8) - tube(-1, LENGTH + 1, BORE)
     for z0, z1 in zip((MOUNT, *(end for _, end in WASHERS)), (start for start, _ in WASHERS)):
         out -= tube(z0, z1, INSIDE)
@@ -53,6 +59,33 @@ def ported() -> m3.Manifold:
     out -= tube(20, 25, 21, 18.5)
     for n in range(4):
         out -= m3.Manifold.cube([3, 4, 12], True).translate([20, 0, 148]).rotate([0, 0, 90 * n])
+    return out
+
+
+def reflex() -> m3.Manifold:
+    """Simple over-the-barrel test shape with a rear annular sleeve behind the mount plane."""
+    sleeve = tube(-45.0, 0.5, OUTSIDE, 11.0) - tube(-44.0, 0.0, INSIDE, 13.0)
+    return solid("plain") + sleeve
+
+
+def eccentric() -> m3.Manifold:
+    """Simple offset-bore test shape whose outer cavity hangs 5 mm below the bore axis."""
+    offset_y = -5.0
+    out = tube(0, LENGTH, OUTSIDE).translate([0, offset_y, 0])
+    out -= tube(-1, MOUNT, 5.8) + tube(-1, LENGTH + 1, BORE)
+    for z0, z1 in zip((MOUNT, *(end for _, end in WASHERS)), (start for start, _ in WASHERS)):
+        out -= tube(z0, z1, INSIDE).translate([0, offset_y, 0])
+    return out
+
+
+def monocore() -> m3.Manifold:
+    """Simple single-piece slotted core inside a straight tube for chamber-finder stress tests."""
+    out = tube(0, LENGTH, OUTSIDE) - tube(-1, MOUNT, 5.8) - tube(-1, LENGTH + 1, BORE)
+    for i, z in enumerate((30.0, 56.0, 82.0, 108.0, 134.0)):
+        slot = m3.Manifold.cube([INSIDE * 1.9, INSIDE * 1.2, 18.0], True).translate([0, 0, z])
+        if i % 2 == 1:
+            slot = slot.rotate([0, 0, 90])
+        out -= slot
     return out
 
 
