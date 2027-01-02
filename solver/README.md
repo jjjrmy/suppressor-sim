@@ -25,14 +25,14 @@ cmake -S solver -B solver/build -DOpenMP_ROOT=/opt/homebrew/opt/libomp -DCMAKE_C
 cmake --build solver/build -j 8
 ```
 
-For an NVIDIA GPU (needs CUDA 12.2 or newer; tested on an H100):
+For an NVIDIA GPU (needs CUDA 12.2 or newer):
 
 ```sh
 cmake -S solver -B solver/build-cuda -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHITECTURES=<80 for A100, 89 for L4 and L40S, 90 for H100>
 cmake --build solver/build-cuda -j 8
 ```
 
-On Windows ([what to install](../README.md#c-your-own-nvidia-gpu)), the CPU build needs Visual Studio 2022 with its own Clang, because Microsoft's compiler can't build AMReX with OpenMP. The NVIDIA build goes through Ninja, in the x64 Native Tools Command Prompt. A whole run was reported on a Windows PC with an NVIDIA card:
+On Windows ([what to install](../README.md#c-your-own-nvidia-gpu)), the CPU build needs Visual Studio 2022 with its own Clang, because Microsoft's compiler can't build AMReX with OpenMP. The NVIDIA build goes through Ninja, in the x64 Native Tools Command Prompt. To build either one:
 
 ```bat
 cmake -S solver -B solver/build -G "Visual Studio 17 2022" -T ClangCL
@@ -42,7 +42,7 @@ cmake -S solver -B solver/build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DAMReX
 cmake --build solver/build-cuda -j 8
 ```
 
-For an Apple silicon GPU through Metal ([step-by-step guide](../README.md#d-your-own-mac); tried on an M4 Pro with macOS 27.3 and an M2 Max with macOS 27.2, both with AdaptiveCpp 26.10.0):
+For an Apple silicon GPU through Metal ([step-by-step guide](../README.md#d-your-own-mac)):
 
 ```sh
 brew install cmake adaptivecpp
