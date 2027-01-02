@@ -120,7 +120,7 @@ winget install astral-sh.uv
 
 The Compute panel builds the solver for your CPU or NVIDIA card, and gives you the commands for what it needs: CMake, Microsoft's free build tools and, for a card, CUDA. That is several GB, and you don't need [WSL](https://learn.microsoft.com/windows/wsl/install). Turn off sleep before a long run.
 
-**How far this was checked:** the CPU build passes short solver tests on a Windows machine, and stops and goes on there. Nobody has run a whole can on it yet. The NVIDIA build has only been compiled on Windows, never run. If it fails, use the app inside WSL, where it is the Linux version.
+**How far this was checked:** the CPU build passes short solver tests on a Windows machine, and stops and goes on there. A whole run was reported on a Windows PC with an NVIDIA card, but not yet on the CPU build. If it fails, use the app inside WSL, where it is the Linux version.
 
 ### A. Your own simulator on Modal
 
@@ -194,7 +194,7 @@ winget install Nvidia.CUDA --version 12.9
 
 CUDA is a large download. On our test machine, which has no NVIDIA card, its installer never finished through `winget`. If that happens to you, get [CUDA 12.9 from NVIDIA](https://developer.nvidia.com/cuda-toolkit-archive) instead.
 
-Then open **x64 Native Tools Command Prompt for VS 2022** from the Start menu, go to the `suppressor-sim` folder and build. This has only been compiled on Windows, never run:
+Then open **x64 Native Tools Command Prompt for VS 2022** from the Start menu, go to the `suppressor-sim` folder and build:
 
 ```bat
 cmake -S solver -B solver/build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DAMReX_GPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHITECTURES=90
