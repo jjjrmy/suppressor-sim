@@ -9,6 +9,7 @@ from pathlib import Path
 from ssim.ballistics.data import cartridge_ids, load_cartridge, load_powder
 from ssim.ballistics.handoff import at_velocity, build
 from ssim.ballistics.units import FOOT, INCH
+from ssim.rom.calibrate import compare_rom_to_cfd, read_gcsim_summary
 from ssim.rom.inputs import can_of, shot_of_handoff
 
 RUNNER = Path(__file__).with_name("cli.mjs")
@@ -43,6 +44,7 @@ def register(subparsers) -> None:
     p.add_argument("--barrel-in", type=float, help="default: the geometry's barrel length")
     p.add_argument("--handoff", type=Path, help="folder or handoff.json to use instead of the load's data file")
     p.add_argument("--velocity-fps", type=float, help="your measured muzzle velocity; the charge is scaled to match it")
+    p.add_argument("--compare", type=Path, help="compare the estimate against a finished .gcsim archive or JSON summary")
     p.add_argument("--json", action="store_true", help="print everything, with the traces")
     p.set_defaults(run=_run)
 
@@ -76,7 +78,10 @@ def _run(args) -> int:
         raise ValueError("--velocity-fps can't change a finished hand-off; give it to `ssim ballistics handoff` instead")
     barrel = args.barrel_in or geometry["barrel_length_mm"] / 1e3 / INCH
     r = estimate(geometry, cartridge, load, barrel, handoff or _shoot(cartridge, load, barrel * INCH, args.velocity_fps))
+    comparison = compare_rom_to_cfd(r, read_gcsim_summary(args.compare)) if args.compare else None
     if args.json:
+        if comparison is not None:
+            r = dict(r, calibration=comparison)
         print(json.dumps(r, indent=1))
         return 0
 
@@ -87,6 +92,12 @@ def _run(args) -> int:
     print("  blowdown time              " + (f"{r['blowdown_ms']:.1f} ms" if r["blowdown_ms"] else "over 5 ms"))
     print(f"  peak flow out of the can   {r['exit_peak_g_per_s']:.0f} g/s")
     print("  chamber peaks              " + ", ".join(f"{c['id']} {c['value']:.0f}" for c in r["chamber_peaks_kPa"]) + " kPa")
+    if comparison is not None:
+        coeffs = comparison["suggested_coefficients"]
+        print(f"  vs 3D ({comparison['name']})     blast {comparison['delta_blast_dB']:+.2f} dB, "
+              f"push {comparison['delta_push']:+.3f}" if comparison["delta_blast_dB"] is not None and comparison["delta_push"] is not None
+              else f"  vs 3D ({comparison['name']})     blast {comparison['delta_blast_dB']} dB")
+        print(f"  suggested coeffs           bore={coeffs['bore']}, front={coeffs['front']}, carry={coeffs['carry']}, heat={coeffs['heat']}")
     for note in r["notes"]:
         print(f"  note: {note}")
     return 0
